@@ -27,7 +27,7 @@ with sync_playwright() as engine:
         requests.push([o.method,args]);
         return Promise.resolve({cell:{card:Number(args.at(-1))}});
       }};
-      const L={env:{lang:'zh-cn'}};
+      const L={env:{lang:'zh-cn'},url:(...p)=>'/cgi-bin/luci/'+p.join('/')};
       window.M=new Function('rpc','baseclass','L',source)(rpc,{extend:o=>o},L);
       window.homeStatus=new Function('M',status+'return homeStatus;')(M);
       M.simSelector(document.querySelector('#root'),'hero');

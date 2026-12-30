@@ -22,7 +22,7 @@ return baseclass.extend({render:function() {
     let current=null,busy=false;
     function paint(state) {current=state;input.checked=state.enabled;input.indeterminate=!!state.mixed;}
     get().then(state=>{
-        if(!state.ok)throw Error(state.error || M.translate('无法读取 CPU0 深度休眠状态'));
+        if(!state.ok)throw Error(M.translate(state.error || '无法读取 CPU0 深度休眠状态'));
         if(!state.supported)return;
         paint(state);card.hidden=false;
     }).catch(e=>{card.hidden=false;input.disabled=true;result.textContent=e.message;});

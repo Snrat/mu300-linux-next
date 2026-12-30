@@ -115,6 +115,9 @@ for (const [locale, expected] of [['en','Feature design'],['tr','Özellik tasar�
     def test_view_slot_follows_actual_data_until_explicit_manual_selection(self):
         subprocess.run(['node',str(TOP/'tests/dashboard_sim_follow.js')],check=True)
 
+    def test_automatic_mode_option_defaults_draft_and_languages(self):
+        subprocess.run(['node',str(TOP/'tests/dashboard_auto_work_mode.js'),str(TOP)],check=True)
+
     def test_battery_current_preserves_real_sign_zero_and_unavailable_values(self):
         self.run_js("""
 for (const [raw, expected] of [[260000,'+260mA'],[-570000,'-570mA'],[0,'0mA'],
@@ -234,20 +237,39 @@ if (M.translate('删除这条短信') !== '删除这条短信') throw Error('Chi
         self.assertIn('bd.textContent = body', sms)
         at = (PACKAGE / 'htdocs/luci-static/resources/view/mu300/at.js').read_text(encoding='utf-8')
         self.assertIn("line('ln-data', l)", at)
+        # an error of the device itself is shown in the page language
+        self.assertIn("M.translate(r.error || '失败')", at)
+        idle = (PACKAGE / 'htdocs/luci-static/resources/mu300/cpu-idle.js').read_text(encoding='utf-8')
+        self.assertIn("M.translate(state.error || '无法读取 CPU0 深度休眠状态')", idle)
         settings = (PACKAGE / 'htdocs/luci-static/resources/view/mu300/settings.js').read_text(encoding='utf-8')
         self.assertIn('M.localizeMenu()', settings)
         self.assertIn("t('适配设置')", settings)
 
     def test_visible_chinese_literals_have_translations(self):
+        # The pages and modules whose texts are in common.js; modules with a dictionary of their own are left out.
+        views = ('home', 'at', 'locks', 'sms', 'forward', 'traffic', 'settings', 'apn', 'device', 'sim', 'boot', 'cpu', 'ttl')
+        modules = ('auto-mode', 'battery-view', 'boot-controls', 'charge', 'cpu-cores', 'cpu-idle', 'sim-radio',
+                   'traffic-controls', 'traffic-csv')
         literals = []
-        for name in ('home', 'at', 'locks', 'sms', 'forward', 'traffic', 'settings', 'apn'):
-            source = (PACKAGE / f'htdocs/luci-static/resources/view/mu300/{name}.js').read_text(encoding='utf-8')
+        for name in [f'view/mu300/{name}' for name in views] + [f'mu300/{name}' for name in modules]:
+            source = (PACKAGE / f'htdocs/luci-static/resources/{name}.js').read_text(encoding='utf-8')
             for line in source.splitlines():
                 stripped = line.lstrip()
                 if stripped.startswith(('/*', '*', '//', '<!--')):
                     continue
                 code = line.split('/*', 1)[0].split('//', 1)[0]
                 literals += re.findall(r"'([^'\\\n]*(?:\\.[^'\\\n]*)*)'", code)
+        # Errors of the device that these pages show as they come.
+        for name in ('rpcd/mu300dash', 'unisoc-modem/cpu', 'unisoc-modem/cpu-idle'):
+            source = (PACKAGE / f'root/usr/libexec/{name}').read_text(encoding='utf-8')
+            errors = [s for s in re.findall(r'"error":"([^"]*)"', source) if re.search(r'[\u3400-\u9fff]', s)]
+            self.assertTrue(errors, name)
+            literals += errors
+        # The CPU page asks for the deep idle setting when it opens: both ways that can fail.
+        source = (PACKAGE / 'root/usr/libexec/unisoc-modem/cpu-idle.uc').read_text(encoding='utf-8')
+        for error in ('无法读取 CPU0 深度休眠状态', 'CPU0 深度休眠配置无效'):
+            self.assertIn(f"die('{error}')", source)
+            literals.append(error)
         literals = sorted({s for s in literals if re.search(r'[\u3400-\u9fff]', s)})
         self.run_js(r'''
 const literals = %s;

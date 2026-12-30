@@ -8,7 +8,7 @@ HOME=(TOP/'openwrt/luci-app-mu300/htdocs/luci-static/resources/view/mu300/home.j
 
 def mount(page,lang='zh-cn',slots=2):
     page.evaluate('''([source,home,lang,slots])=>{
-        window._=s=>s;window.L={env:{lang}};window.slots=slots;
+        window._=s=>s;window.L={env:{lang},url:(...p)=>'/cgi-bin/luci/'+p.join('/')};window.slots=slots;
         window.rpcCalls=[];window.simSnapshot=null;
         const rpc={declare:options=>(...args)=>{
             rpcCalls.push([options.method,args]);
@@ -22,6 +22,15 @@ def mount(page,lang='zh-cn',slots=2):
         document.querySelector('#mud-host').textContent='U30Pro';document.querySelector('#mud-uptime').textContent='Used 12 min';
         M.simSelector(document.querySelector('.mud'),'hero');
     }''',[SOURCE,HOME,lang,slots])
+
+def check_note(selector,lang):
+    # The box only changes which SIM is viewed: its note says so and links to the page that switches the data SIM.
+    link=selector.locator('.mud-sim-options .mud-note a')
+    assert link.get_attribute('href')=='/cgi-bin/luci/admin/modem/sim'
+    assert link.is_visible() and link.evaluate('(e)=>getComputedStyle(e).color')=='rgb(68, 123, 238)'
+    text=selector.locator('.mud-sim-options .mud-note').inner_text()
+    assert link.inner_text() in text and text!=link.inner_text()
+    assert lang=='zh-cn' or not any('\u3400'<=c<='\u9fff' for c in text),(lang,text)
 
 with sync_playwright() as p:
     browser=p.chromium.launch(headless=True,executable_path='C:/Program Files/Google/Chrome/Application/chrome.exe')
@@ -65,6 +74,8 @@ main{margin:8px auto;max-width:1280px;padding:0 16px}.hero{height:180px;padding:
                     pill.locator('summary').click()
                     popup=pill.locator('.mud-sim-options').bounding_box()
                     assert popup['x']>=0 and popup['x']+popup['width']<=width,(width,popup)
+                    assert pill.locator('.mud-sim-options').evaluate('(e)=>e.scrollWidth<=e.clientWidth'),(width,lang)
+                    check_note(pill,lang)
                     page.keyboard.press('Escape');assert not pill.evaluate('(e)=>e.open')
                     assert pill.locator('summary').evaluate('(e)=>e===document.activeElement')
                     # Header/theme changes cannot move the control out of its own hero.
@@ -82,6 +93,7 @@ main{margin:8px auto;max-width:1280px;padding:0 16px}.hero{height:180px;padding:
                     assert pill.evaluate('(e)=>e===e.parentElement.firstElementChild')
                     assert pill.evaluate('(e)=>getComputedStyle(e).position')=='static'
                     assert pill.locator('summary').inner_text()!='SIM 1'
+                    pill.locator('summary').click();check_note(pill,lang)
                     page.evaluate('document.querySelector(".mud").remove()')
                     page.wait_for_function('!document.querySelector(".mud-sim-selector")')
                     page.evaluate('document.querySelector("main").innerHTML="<section class=mud></section>"')
@@ -110,4 +122,4 @@ main{margin:8px auto;max-width:1280px;padding:0 16px}.hero{height:180px;padding:
     assert page.evaluate("rpcCalls.every(c=>c[0]==='sim_get')")
     page.close()
     browser.close()
-print(f'PASS {count} hero/original SIM selector layouts: themes/light/dark/mobile/desktop/zh/en/tr, hero anchoring, theme-header independence, mobile top-right, original other pages, popup bounds, Escape, cleanup and view-only selection')
+print(f'PASS {count} hero/original SIM selector layouts: themes/light/dark/mobile/desktop/zh/en/tr, hero anchoring, theme-header independence, mobile top-right, original other pages, popup bounds, the link to the SIM page, Escape, cleanup and view-only selection')

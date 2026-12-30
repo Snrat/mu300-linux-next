@@ -25,7 +25,7 @@ with sync_playwright() as p:
     window.slot='0';window.requests=[];window.notes=[];
     M.simSlot=M.selectedSlot=()=>slot;M.simSelector=M.watchSms=()=>{};
     M.callLockSet=(kind,value)=>{requests.push({kind,value,slot});return new Promise(r=>window.finish=r);};
-    window.view=new Function('view','poll','R','M','L','AutoMode',locks)(base,{add(){},remove(){}},{poll:()=>()=>{}},M,L,{attach:()=>({update(){},reload(){}})});
+    window.view=new Function('view','poll','R','M','L','AutoMode','Roaming',locks)(base,{add(){},remove(){}},{poll:()=>()=>{}},M,L,{attach:()=>({update(){},reload(){}})},{mount:()=>({dispose(){}})});
     view.refresh=view.loadServing=view.loadServingMeta=()=>Promise.resolve();
     view.note=(text,type)=>notes.push({text,type});
     view.readback=(r,btn)=>{M.busy(btn,false);view._applying=false;};

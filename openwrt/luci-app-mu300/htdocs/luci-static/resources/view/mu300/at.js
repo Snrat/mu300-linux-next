@@ -91,7 +91,7 @@ return view.extend({
 					line('ln-meta', '—— ' + ms + ' ms');
 					self.loadHist();
 				} else {
-					line('ln-err', M.translate('错误：') + (r.error || M.translate('失败')) + (r.busy ? M.translate('（AT 通道正忙，命令未发出）') : ''));
+					line('ln-err', M.translate('错误：') + M.translate(r.error || '失败') + (r.busy ? M.translate('（AT 通道正忙，命令未发出）') : ''));
 				}
 			}, function() { line('ln-err', M.translate('调用失败')); });
 			self.Q('at-cmd').value = '';

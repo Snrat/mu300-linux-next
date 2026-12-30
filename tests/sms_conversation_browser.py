@@ -67,7 +67,8 @@ SETUP = '''([common, sms, params, lang]) => {
         // a device takes its time: a double click is over before the question comes
         return new Promise(resolve => setTimeout(resolve, spec.method === 'sms_thread' ? 200 : 0)).then(() => answers[spec.method](Object.fromEntries(names.map((n, i) => [n, args[i]]))));
     }};
-    const L = {env: {lang}, resource: p => 'https://offline.invalid/' + p, bind: (f, o) => f.bind(o),
+    const L = {env: {lang}, url: (...p) => '/cgi-bin/luci/' + p.join('/'), resource: p => 'https://offline.invalid/' + p,
+               bind: (f, o) => f.bind(o),
                resolveDefault: (p, d) => Promise.resolve(p).catch(() => d)};
     const base = {extend: x => x};
     window.M = new Function('rpc', 'baseclass', 'L', common)(rpc, base, L);
@@ -95,6 +96,7 @@ class Page:
         page.evaluate(SETUP, [COMMON, SMS, PARAMS, lang])
         page.add_style_tag(content=CSS)
         page.wait_for_selector('.mud-conv')
+        page.wait_for_selector('.mud-sim-selector')  # the page drops the SIM box silently when it fails
         if peer:
             page.locator(f'.mud-conv[data-peer="{peer}"]').click()
 

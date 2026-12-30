@@ -61,7 +61,7 @@ def main():
                                      f'--background-color-high:{background};--background-color-low:{background};--text-color-high:{text};--border-color-low:#777;--primary-color-high:#467bef;')
                         page.add_style_tag(content=f'html{{{variables}}}body{{margin:0;padding:12px;background:{background};font-family:sans-serif}}main{{max-width:1050px;margin:auto;min-width:0}}')
                         page.evaluate('''([common, sms, lang]) => {
-                            const L = { env:{lang}, resource:s => 'https://offline.invalid/' + s };
+                            const L = { env:{lang}, url:(...p)=>'/cgi-bin/luci/'+p.join('/'), resource:s => 'https://offline.invalid/' + s };
                             const rpc = {declare:o=>()=>Promise.resolve(o.method==='sim_get'?{ok:1,slots:2,actual_sim:0,saved_sim:0}:{})};
                             const M = new Function('rpc','baseclass','L',common)(rpc,{extend:x=>x},L);
                             M.watchSms = () => {};
@@ -75,6 +75,7 @@ def main():
                             document.querySelector('#mud-sms-msgs').innerHTML = '<div class="mud-bub">' + 'LongMessage'.repeat(100) + '</div>';
                         }''', [common, sms, lang])
                         page.add_style_tag(content=css)
+                        page.locator('.mud-sim-selector').wait_for()  # the page drops the SIM box silently when it fails
                         result = page.evaluate('''() => {
                             const root=document.querySelector('.mud-sms'), box=root.getBoundingClientRect();
                             const overflow=[...root.querySelectorAll('input,textarea,button,.mud-bub,.mud-chat,.mud-thread,.mud-sms-thread-title *')]

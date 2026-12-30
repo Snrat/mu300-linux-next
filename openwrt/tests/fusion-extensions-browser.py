@@ -77,7 +77,7 @@ def mount(page, lang):
       window.L = {env: {lang, sessionid: 'session-1', cgi_base: '/cgi-bin'}, hasViewPermission: () => true, resource: p => 'http://ext.test/' + p};
       window._ = s => s;
       const M = new Function('rpc', 'baseclass', common)(rpc, {extend: x => x});
-      window.component = new Function('view', 'rpc', 'M', source)({extend: x => x}, rpc, M);
+      window.component = new Function('view', 'rpc', 'ui', 'M', source)({extend: x => x}, rpc, {menu: {flushCache() {}}}, M);
       document.body.replaceChildren(component.render(await component.load()));
     }''', [common, source, lang])
 

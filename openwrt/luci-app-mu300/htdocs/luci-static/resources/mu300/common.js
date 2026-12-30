@@ -122,8 +122,10 @@ function simSelector(root, layout) {
         }
         update(info);simSelectorUpdate=update;
         var body=document.createElement('div');body.className='mud-sim-options';
-        var note=document.createElement('p');note.className='mud-note';
-        note.textContent=translate('仅切换查看与控制对象，不切换上网卡。');
+        // This box looks like the place to switch the data SIM: say that it is not, and link to the page that is.
+        var note=document.createElement('p'), go=document.createElement('a');note.className='mud-note';
+        go.href=L.url('admin','modem','sim');go.textContent=translate('切换上网卡');
+        note.append(translate('仅切换查看与控制对象，不切换上网卡。')+' ',go);
         body.append(label,note);panel.append(summary,body);
         if(anchor)anchor.appendChild(panel);else root.prepend(panel);
         select.onchange=function() {if(selectViewedSlot(select.value))location.reload();else select.value=viewChoice();};
@@ -1730,7 +1732,19 @@ Object.assign(DASH_I18N, {
   "内置表": [
     "built-in table",
     "yerleşik tablo"
-  ]
+  ],
+  '操作失败': ['Operation failed', 'İşlem başarısız oldu'],
+  '提交失败': ['Submission failed', 'Gönderme başarısız oldu'],
+  '无法读取执行结果': ['Could not read the result', 'İşlem sonucu okunamadı'],
+  '请选择有效的 SIM 卡槽': ['Select a valid SIM slot', 'Geçerli bir SIM yuvası seçin'],
+  '已添加到 LAN': ['Added to LAN', 'LAN’a eklendi'],
+  // messages of the device itself
+  '号码只能是数字（可带 +）': ['The number may only contain digits and a leading +', 'Numara yalnızca rakamlardan oluşabilir, başında + olabilir'],
+  '内容为空': ['The message is empty', 'Mesaj boş'],
+  '内容太长（>480 字符）': ['The message is longer than 480 characters', 'Mesaj 480 karakterden uzun'],
+  '正在应用网络锁定，调制解调器重启中（约半分钟），请稍后再试': ['A network lock is being applied and the modem is restarting (about 30 seconds); try again shortly', 'Ağ kilidi uygulanıyor ve modem yeniden başlıyor (yaklaşık 30 saniye); birazdan yeniden deneyin'],
+  'CPU0 深度休眠设置正忙': ['The CPU0 deep idle setting is busy; try again', 'CPU0 derin boşta bekleme ayarı meşgul; yeniden deneyin'],
+  'CPU0 深度休眠配置无效': ['The saved CPU0 deep idle setting is invalid', 'Kayıtlı CPU0 derin boşta bekleme ayarı geçersiz']
 });
 
 var DASH_KEYS = Object.keys(DASH_I18N).sort(function(a, b) { return b.length - a.length; });
@@ -1971,6 +1985,7 @@ html.mud-bootstrap-theme{--surface:var(--background-color-high);--surface-sunken
 .mud-sim-select-label{display:flex;flex-direction:column;gap:8px;font-weight:600}
 .mud-sim-select-label select{width:100%;min-height:36px}
 .mud-sim-options>.mud-note{margin:12px 0 0;font-size:.78rem}
+.mud-sim-options>.mud-note a{color:var(--brand,var(--primary,#2f7bf6));text-decoration:underline;white-space:nowrap}
 .mud-hero{position:relative}
 .mud-hero-meta{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
 .mud-sim-hero{position:relative;display:inline-block;margin-left:7px;font-size:.74rem;line-height:1.3;z-index:10}

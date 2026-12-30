@@ -21,7 +21,7 @@ def main():
                 page.on('pageerror', lambda e: errors.append(str(e)))
                 page.set_content('<html><body><main id="app"></main></body></html>')
                 page.evaluate('''([common,traffic,lang,csv]) => {
-                    const base={extend:x=>x}, L={env:{lang},resolveDefault:p=>p.catch(()=>({}))};
+                    const base={extend:x=>x}, L={env:{lang},url:(...p)=>'/cgi-bin/luci/'+p.join('/'),resolveDefault:p=>p.catch(()=>({}))};
                     window.calls=[]; window.gets=[];
                     window.old={config:{plan_name:'My plan',monthly_gb:100,daily_gb:2,reset_day:5,count_mode:'rx',device:'sipa_eth0'},
                         status:{today_used:123456,month_used:123456,cycle_used:123456,available:true,clock_ok:true},
@@ -40,6 +40,7 @@ def main():
                     document.querySelector('#app').appendChild(v.render(old));
                 }''', [(RES/'mu300/common.js').read_text(encoding='utf-8'),
                        (RES/'view/mu300/traffic.js').read_text(encoding='utf-8'), lang,(RES/'mu300/traffic-csv.js').read_text(encoding='utf-8')])
+                page.locator('.mud-sim-selector').wait_for()  # the page drops the SIM box silently when it fails
                 page.locator('#mud-tr-clear').click()
                 page.wait_for_selector('.mud-dlg')
                 if lang != 'zh':
