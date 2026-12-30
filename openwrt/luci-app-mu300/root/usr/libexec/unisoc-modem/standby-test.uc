@@ -6,7 +6,7 @@ import * as fs from 'fs';
 const ROOT=getenv('WIFI_SLEEP_ROOT') || '', DMESG=getenv('WIFI_SLEEP_DMESG') || 'dmesg';
 // kept by an update, with the battery history beside it
 const DIR=ROOT+'/etc/mu300/standby-test', LOG=DIR+'/log', FAULTS=DIR+'/faults', LIMIT=65536;
-const FAULT=/set power on fail|firmware does not answer|cmd timed-out|SDIO TX wake failed|BUG:|Oops|WARNING: /;
+const FAULT=/set power on fail|firmware does not answer|cmd timed-out|SDIO (TX )?wake |BUG:|Oops|WARNING: /;
 function read(path) {return trim(fs.readfile(ROOT+path) || '');}
 function boot() {return substr(read('/proc/sys/kernel/random/boot_id'),0,8);}
 function save(path,text) {return !!fs.writefile(path+'.new',text) && !!fs.rename(path+'.new',path);}
@@ -20,14 +20,14 @@ export function entries() {
     return out;
 };
 // The kernel's log keeps only its newest lines: what matters of it is put aside with every entry, the newest 40 in their
-// order. Returns how often the log says that the Wi-Fi chip did not wake (aicwf_sdio.c, which limits the rate); of these
-// lines only a boot's first five are kept, or they would leave no room for others.
+// order. Returns these lines, and how often they or the log say that the Wi-Fi chip did not wake in this boot
+// (aicwf_sdio.c, which limits the rate; only a boot's first five are kept, or they would leave no room for others), null
+// when the log cannot be read.
 const DEAD='SDIO TX wake failed';
 function kernel() {
     let id=boot(), old=filter(split(fs.readfile(FAULTS) || '','\n'),l=>length(l)), fresh=[], dead=0, line;
     let few=length(filter(old,l=>index(l,id)==0 && index(l,DEAD)>=0)), pipe=fs.popen(DMESG+' 2>/dev/null','r');
-    if (!pipe) return null;
-    while (length(line=pipe.read('line'))) {
+    while (pipe && length(line=pipe.read('line'))) {
         let asleep=index(line,DEAD)>=0;
         if (asleep) dead++;
         if (!match(line,FAULT) || index(line,'ramoops')>=0) continue;
@@ -35,10 +35,11 @@ function kernel() {
         if (line==fresh[-1] || (asleep && index(old,line)<0 && ++few>5)) continue;
         push(fresh,line);
     }
-    pipe.close();
-    let text=join('\n',slice([...filter(old,l=>index(fresh,l)<0),...fresh],-40))+'\n';
+    let whole=pipe && pipe.close()===0;
+    let lines=slice([...filter(old,l=>index(fresh,l)<0),...fresh],-40), text=join('\n',lines)+'\n';
     if (length(fresh) && text!=fs.readfile(FAULTS)) save(FAULTS,text);
-    return dead;
+    dead=max(dead,length(filter(lines,l=>index(l,id)==0 && index(l,DEAD)>=0)));
+    return {dead:dead || whole ? dead : null,lines};
 }
 export function note(entry) {
     let id=boot();
@@ -83,14 +84,15 @@ function counted(list,names) {
 }
 // status: what the service says now, null when it does not run.
 export function report(status) {
-    let dead=kernel(), log=entries(), rows=battery(), out=['MU300 Fusion 待机测试报告'], now=time();
+    let seen=kernel(), dead=seen.dead, log=entries(), rows=battery(), out=['MU300 Fusion 待机测试报告'], now=time();
     let add=(...text)=>push(out,sprintf(...text));
     add('系统 %s，内核 %s，机型 %s %s',read('/etc/mu300/image-version') || '?',read('/proc/sys/kernel/osrelease') || '?',read('/etc/mu300/model'),read('/etc/mu300/device-model'));
     add('现在 %s，开机于 %s',clock(now),clock(now-int(split(read('/proc/uptime'),' ')[0])));
     if (status) add('设置：%s，自动关机 %s，低于 15%% 提前关机 %s；现在：%s%s',status.minutes ? status.minutes+' 分钟后休眠' : '不休眠',
         status.poweroff ? status.poweroff+' 分钟' : '关',status.low ? '开' : '关',status.state,status.error ? '，错误 '+status.error : '');
     else push(out,'测试没有打开，或服务没有运行');
-    add('Wi-Fi 芯片叫不醒（%s，本次开机）：%s',DEAD,dead==null ? '?' : dead ? '至少 '+dead+' 次' : '0 次');
+    add('Wi-Fi 芯片叫不醒（%s，本次开机）：%s；%s',DEAD,dead==null ? '?' : dead ? '至少 '+dead+' 次' : '0 次',
+        {'1':'它会确认醒来','-1':'它从不确认醒来，驱动照样发送'}[read('/sys/module/aic8800_fdrv/parameters/wake_confirmed')] ?? '还不知道它会不会确认醒来');
     let sleeps=[], ups=[], held=[], offs=[], lost=0, errors=[], restarts=0, open=null;
     for (let e in log) {
         if (open && e.boot!=open.boot) {
@@ -143,7 +145,6 @@ export function report(status) {
     for (let o in offs) add('%s %s，电量 %s%%；%s',clock(o.t),o.why=='low_battery' ? '电量低' : '待机时间到',o.pct ?? '?',
         o.next ? sprintf('%d 分钟后再次开机，电量 %s%%',(o.next.t-o.t)/60,o.next.pct ?? '?') : '之后没有开机记录');
     if (length(held)) add('到时间但没有关机：%s',counted(held,HELD));
-    let faults=filter(split(fs.readfile(FAULTS) || '','\n'),l=>length(l));
-    push(out,'',length(faults) ? '内核报错（最近 40 行）：' : '内核没有报错',...faults);
+    push(out,'',length(seen.lines) ? '内核报错（最近 40 行）：' : dead==null ? '读不到内核日志' : '内核没有报错',...seen.lines);
     return join('\n',out)+'\n';
 };

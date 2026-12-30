@@ -23,10 +23,16 @@ class Power(unittest.TestCase):
         cls.names = re.findall(r'ONE\((\w+)\)', code.split('} cases[] = {')[1])
 
     def test_every_case(self):
-        self.assertEqual(len(self.names), 9)
+        self.assertEqual(len(self.names), 11)
         for name in self.names:
             with self.subTest(name):
                 self.assertEqual(aic.run(self.program, name), '')
+
+    def test_the_standby_report_can_read_whether_the_chip_confirms(self):
+        self.assertIn('static int wake_confirmed;\nmodule_param(wake_confirmed, int, 0444);\n', aic.read('aic8800_fdrv/aicwf_sdio.c'))
+        self.assertRegex(aic.read('aic8800_fdrv/Makefile'), r'(?m)^MODULE_NAME *[:?]?= *aic8800_fdrv\s*$')
+        report = aic.TOP.parents[1] / 'openwrt/luci-app-mu300/root/usr/libexec/unisoc-modem/standby-test.uc'
+        self.assertIn("read('/sys/module/aic8800_fdrv/parameters/wake_confirmed')", report.read_text(encoding='utf-8'))
 
     def test_frames_that_wait_go_with_their_interface(self):
         sdio, queue, header = (aic.read('aic8800_fdrv/' + n) for n in ('aicwf_sdio.c', 'aicwf_txrxif.c', 'aicwf_txrxif.h'))

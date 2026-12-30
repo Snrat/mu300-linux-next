@@ -1437,9 +1437,21 @@ void aicwf_sdio_exit(void)
 }
 
 #if defined(CONFIG_SDIO_PWRCTRL)
-/* 0: the chip has confirmed that it is awake. Anything else leaves it asleep for the driver, so that the next use asks again. */
+/* A device has one such chip. Written with pwrctl_wakeup_sema held; the standby report reads it. */
+static int wake_confirmed;
+module_param(wake_confirmed, int, 0444);
+MODULE_PARM_DESC(wake_confirmed, "Whether the chip has ever confirmed a wake: 1 yes, 0 not known yet, -1 not in five requests");
+
+/*
+ * 0: the chip has confirmed that it is awake. Anything else leaves it asleep for the driver, so that the next use asks again.
+ *
+ * Nobody has seen every model's chip confirm. One that has not done it once since the driver was loaded is taken for awake
+ * after five requests, and from then on after each, as the driver always did: it would have no Wi-Fi at all otherwise. A
+ * chip that does not answer on the bus is none of these.
+ */
 int aicwf_sdio_wakeup(struct aic_sdio_dev *sdiodev)
 {
+	static u8 unconfirmed;
 	int ret, retry;
 	u8 val;
 	u8 request = 1;
@@ -1460,17 +1472,32 @@ int aicwf_sdio_wakeup(struct aic_sdio_dev *sdiodev)
 	for (retry = 0; retry < 50; retry++) {
 		ret = aicwf_sdio_readb(sdiodev, sdiodev->sdio_reg.wakeup_reg, &val);
 		if (!ret && !(val & BIT(0))) {
-			sdiodev->state = SDIO_ACTIVE_ST;
-			aicwf_sdio_pwrctl_timer(sdiodev, sdiodev->active_duration);
-			/* The send thread may have given up before: nobody else tells it that the chip is awake now. */
-			if (sdiodev->tx_priv->cmd_txstate || atomic_read(&sdiodev->tx_priv->tx_pktcnt) > 0)
-				complete(&sdiodev->bus_if->bustx_trgg);
-			return 0;
+			if (wake_confirmed < 0)
+				dev_info(sdiodev->dev, "SDIO wake confirmed after all\n");
+			wake_confirmed = 1;
+			goto awake;
 		}
 		udelay(200);
 	}
 
-	return ret ?: -ETIMEDOUT;
+	if (ret)
+		return ret;
+	if (wake_confirmed > 0)
+		return -ETIMEDOUT;
+	if (!wake_confirmed) {
+		if (++unconfirmed < 5)
+			return -ETIMEDOUT;
+		wake_confirmed = -1;
+		dev_warn(sdiodev->dev, "SDIO wake never confirmed: sending all the same\n");
+	}
+
+awake:
+	sdiodev->state = SDIO_ACTIVE_ST;
+	aicwf_sdio_pwrctl_timer(sdiodev, sdiodev->active_duration);
+	/* The send thread may have given up before: nobody else tells it that the chip is awake now. */
+	if (sdiodev->tx_priv->cmd_txstate || atomic_read(&sdiodev->tx_priv->tx_pktcnt) > 0)
+		complete(&sdiodev->bus_if->bustx_trgg);
+	return 0;
 }
 
 int aicwf_sdio_sleep_allow(struct aic_sdio_dev *sdiodev)

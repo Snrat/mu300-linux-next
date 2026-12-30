@@ -54,6 +54,18 @@ fs.unlink(ROOT+DIR+'/faults');kernel='[ 1.0] cmd timed-out\n';
 for (let n=2;n<=30;n++) kernel+=sprintf('[%5d.0] aicwf_sdio mmc1:390b:1: SDIO TX wake failed: -110\n',n);
 put('/dmesg',kernel);test.note({e:'stop'});test.note({e:'stop'});same('a chip that does not wake',length(faults()),6);
 if (index(test.report(null),'Wi-Fi 芯片叫不醒（SDIO TX wake failed，本次开机）：至少 29 次')<0) die(test.report(null));
+// Whether the chip confirms a wake is the driver's own word: its log line may be gone by the time the test is switched on.
+let first=()=>filter(split(test.report(null),'\n'),l=>index(l,'Wi-Fi 芯片')==0)[0], WAKES='Wi-Fi 芯片叫不醒（SDIO TX wake failed，本次开机）：';
+same('no driver',first(),WAKES+'至少 29 次；还不知道它会不会确认醒来');
+put('/dmesg','');same('put aside, and gone from the log',first(),WAKES+'至少 5 次；还不知道它会不会确认醒来');
+put(DIR+'/faults','bbbb2222 [ 2.0] SDIO TX wake failed: -110\n');        // another boot's
+for (let value,text in {'0':'还不知道它会不会确认醒来','1':'它会确认醒来','-1':'它从不确认醒来，驱动照样发送'}) {
+    put('/sys/module/aic8800_fdrv/parameters/wake_confirmed',value+'\n');same('wake_confirmed '+value,first(),WAKES+'0 次；'+text);
+}
+// What the driver says of it is put aside too, and a report just after the record was cleared still has the kernel's lines.
+put('/dmesg','[ 9.0] aicwf_sdio mmc1:390b:1: SDIO wake never confirmed: sending all the same\n[ 9.1] fine\n');test.clear();
+if (index(test.report(null),'内核报错（最近 40 行）：\ncccc3333 [ 9.0] aicwf_sdio mmc1:390b:1: SDIO wake never confirmed: sending all the same\n')<0 || fs.stat(ROOT+DIR)) die('after clearing: '+test.report(null));
+fs.unlink(ROOT+'/dmesg');same('a log that cannot be read',[first(),split(trim(test.report(null)),'\n')[-1]],[WAKES+'?；它从不确认醒来，驱动照样发送','读不到内核日志']);put('/dmesg','');
 // The record stays small and whole.
 for (let n=0;n<900;n++) test.note({e:'stay',why:'forward'});
 if (fs.stat(ROOT+DIR+'/log').size>65536 || length(test.entries())<300 || length(test.entries())!=length(split(trim(fs.readfile(ROOT+DIR+'/log')),'\n'))) die('the record\n');
