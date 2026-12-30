@@ -91,6 +91,9 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [@LittleNineTails](https://github.com/LittleNineTails) | 棕榈树 | dikeckaan/mu300-linux#584：U30 Air 电池温度补偿和平均 |
 | [@HLenu](https://github.com/HLenu) | Sihang Zhou | kanoqwq/u30pro_openwrt#25、#26、#27：Pro 的每台设备流量计数、F50 Pro 温度日志、启动记录程序和 `/dev` 重建的问题 |
 | [@raywang5800](https://github.com/raywang5800) | RayWang | kanoqwq/u30pro_openwrt#28：长短信各段经不同短信中心送达时的合并 |
+| [@BackZhao](https://github.com/BackZhao) | BackZhao | kanoqwq/mu300-linux#38：VoNR 开关的模组参数和 F50 实测 |
+| [@xietianzheng](https://github.com/xietianzheng) | xietianzheng | kanoqwq/mu300-linux#35、#37：网页的英文和土耳其文翻译，页面测试修复 |
+| [@VORYTAB](https://github.com/VORYTAB) | UNCLE_WU | dikeckaan/mu300-linux#623：用看门狗观察 Wi-Fi 发送有没有进展 |
 
 未合入或改写后合入的 PR，以及从其他项目采用的代码，原始提交都以合并父提交的方式记在 `main` 历史中，文件内容不变。各 PR 的处理结果见 [Fusion PR 集成结果](docs/FUSION-PR-STATUS.md)。
 
@@ -151,6 +154,13 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | `6d49bd60b` 流量页一次读取失败后保留上次的数据 | kanoqwq/u30pro_openwrt `fac29204` 的页面部分，改写 | @kanoqwq（提交内 Co-authored-by） |
 | `0290cd117` U30 Pro 亮屏和解锁时唤醒休眠的热点，按键动作带上按之前的休眠状态 | kanoqwq/u30pro_openwrt `626f1aa9`、`8e816a76` 的屏幕部分和测试，唤醒的时机是改写 | @kanoqwq（提交内 Co-authored-by） |
 | `aaebae80d` Pro 机型 Wi-Fi：芯片确认唤醒后才发送，命令等回应时不休眠 | kanoqwq/u30pro_openwrt `cca66edce` 的这一部分，重复唤醒请求是本仓库加的；同一提交里的扫描修复是本仓库的 | @kanoqwq（提交内 Co-authored-by） |
+| `508d38449` Wi-Fi 发送停住时记录状态，不复位 | dikeckaan/mu300-linux#623 的思路，没有用它的补丁；同一提交里收回断电芯片的帧是本仓库的 | @VORYTAB（提交内 Co-authored-by） |
+| `2afba52c2` VoNR 改用模组参数 34 | kanoqwq/mu300-linux#38；参数 45 不生效的另一份实测来自 dikeckaan/mu300-linux FINDINGS 184 | @BackZhao、@dikeckaan（提交内 Co-authored-by） |
+| `74e5ee7c8` 去切换上网卡的链接、补全翻译、修复手动页面测试 | kanoqwq/mu300-linux `9a57388db`、#35、#37，均为改写 | @kanoqwq、@xietianzheng（提交内 Co-authored-by） |
+| `11d084904` 所有安装包都检查有没有设备专属文件 | kanoqwq/mu300-linux `0777db14a` 的思路 | @kanoqwq（提交内 Co-authored-by） |
+| `d895439f1` Pro“关机失败”测试放宽到 15 秒 | kanoqwq/u30pro_openwrt `e52bb0a62` | @kanoqwq（提交内 Co-authored-by） |
+| `b2e4eb287` Pro 构建依赖补上 Pillow | kanoqwq/u30pro_openwrt `645ccb632` | @kanoqwq（提交内 Co-authored-by） |
+| `f1e7745f5` 安装器：ADB 能用就继续的测试用例 | kanoqwq/openwrt-tools `e59c3f3bc`，移植成 Go；等 USB 切换后才算就绪是本仓库的 | @kanoqwq（提交内 Co-authored-by） |
 
 `5f9a199a`（WiFi 驱动不打印密码）取自上游 `9dbe5893`、`5a21c666`，这两个提交本来就是 Snrat 的。
 
