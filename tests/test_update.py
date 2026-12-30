@@ -124,6 +124,91 @@ class Update(ShellTest):
             shutil.rmtree(old)
             shutil.rmtree(self.disk / 'openwrt.old')
 
+    # the running system is the installed one, on the kernel RUNNING
+    RUNNING = 'sync() { :; }; is_root() { [ "$1" = "$DISK/openwrt" ]; }; uname() { echo "$RUNNING"; }; '
+
+    def modules_fixture(self, version, image_modules, old_modules):
+        """An installed system with OLD_MODULES in lib/modules, and the image VERSION with IMAGE_MODULES."""
+        old = self.disk / 'openwrt'
+        for name, data in old_modules.items():
+            path = old / 'lib/modules' / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        self.modules_image(version, image_modules)
+        return old / 'lib/modules'
+
+    def modules_image(self, version, image_modules):
+        stage = self.disk / '.mu300-update'
+        stage.mkdir(exist_ok=True)
+        files = {'sbin/init': b'#!/bin/sh\n', 'etc/mu300/image-version': version.encode() + b'\n',
+                 **{'lib/modules/' + name: data for name, data in image_modules.items()}}
+        with tarfile.open(stage / 'mu300-openwrt-rootfs.tar.gz', 'w:gz') as archive:
+            for name, data in files.items():
+                member = tarfile.TarInfo(name)
+                member.size = len(data)
+                member.mode = 0o755 if name == 'sbin/init' else 0o644
+                archive.addfile(member, io.BytesIO(data))
+
+    @staticmethod
+    def contents(directory):
+        return {str(p.relative_to(directory)): os.readlink(p).encode() if p.is_symlink() else p.read_bytes()
+                for p in directory.rglob('*') if p.is_symlink() or not p.is_dir()}
+
+    def test_update_leaves_the_modules_of_earlier_kernels_behind(self):
+        for shell in self.each_shell():
+            for product, tail in (('mu300', ''), ('u30pro', '-u30pro-p1'), ('f50pro', '-u30pro-p1')):
+                first, before, running, new = (v + tail for v in ('6.18.54', '6.18.67', '6.18.70', '6.18.71'))
+                own = {'my-drivers/usb-serial.ko': b'user directory', '6.18 notes/readme.txt': b'user notes',
+                       '6.18.list': b'user file', '8812au-5.13.6/8812au.ko': b'user driver', '2026.12.30-drivers/x.ko': b'user driver 2',
+                       '6.18.54.bak/x.ko': b'user copy', '6.x.1/x.ko': b'user driver 3'}
+                modules = self.modules_fixture(product + '-fusion-1.3.6-r1', {new + '/wifi.ko': b'image'}, {
+                    first + '/wifi.ko': b'first', first + '/deep/own.ko': b'first own', before + '/wifi.ko': b'before',
+                    running + '/wifi.ko': b'running', running + '/own.ko': b'own for the running kernel',
+                    new + '/wifi.ko': b'an older build', new + '/own.ko': b'own for the new kernel', **own})
+                (modules / '6.18.1-link').symlink_to(running)
+                own['6.18.1-link'] = running.encode()
+                had = self.contents(modules)
+                r = self.up(shell, self.RUNNING + 'apply_one openwrt 1.3.6', RUNNING=running)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.contents(modules), {
+                    new + '/wifi.ko': b'image', new + '/own.ko': b'own for the new kernel',
+                    running + '/wifi.ko': b'running', running + '/own.ko': b'own for the running kernel', **own})
+                self.assertFalse((modules / first).exists())
+                self.assertIn(f'modules of earlier kernels not copied: {first} {before} \n', r.stdout)
+                self.assertEqual(self.contents(self.disk / 'openwrt.old/lib/modules'), had)
+
+                # the next update has the same kernel: only its modules are left, with the user's own
+                self.modules_image(product + '-fusion-1.3.7-r1', {new + '/wifi.ko': b'image 2'})
+                r = self.up(shell, self.RUNNING + 'apply_one openwrt 1.3.7', RUNNING=new)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.contents(modules), {
+                    new + '/wifi.ko': b'image 2', new + '/own.ko': b'own for the new kernel', **own})
+                self.modules_image(product + '-fusion-1.3.8-r1', {new + '/wifi.ko': b'image 3'})
+                r = self.up(shell, self.RUNNING + 'apply_one openwrt 1.3.8', RUNNING=new)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertNotIn('earlier kernels', r.stdout)
+                shutil.rmtree(self.disk / 'openwrt')
+                shutil.rmtree(self.disk / 'openwrt.old')
+
+    def test_update_keeps_all_modules_when_an_older_kernel_may_start(self):
+        fusion, image, not_root = 'mu300-fusion-1.3.6-r1', {'6.18.71/wifi.ko': b'image'}, 'is_root() { false; }; '
+        for shell in self.each_shell():
+            for case, version, modules_in_image, running, before in (
+                    ('another system runs', fusion, image, '6.18.70', not_root),
+                    ('the running kernel has no modules here', fusion, image, '5.4.210', ''),
+                    ('no kernel release', fusion, image, '', ''),
+                    ('image without modules', fusion, {}, '6.18.70', ''),
+                    ('rollback-boot of other images', 'v2026.12.01', image, '6.18.70', '')):
+                with self.subTest(case=case):
+                    old = {'6.18.54/wifi.ko': b'first', '6.18.70/wifi.ko': b'running'}
+                    modules = self.modules_fixture(version, modules_in_image, old)
+                    r = self.up(shell, self.RUNNING + before + 'apply_one openwrt new', RUNNING=running)
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    self.assertEqual(self.contents(modules), {**old, **modules_in_image})
+                    self.assertNotIn('earlier kernels', r.stdout)
+                    shutil.rmtree(self.disk / 'openwrt')
+                    shutil.rmtree(self.disk / 'openwrt.old')
+
     def test_charge_boot_first_and_subsequent_update_keep_saved_radio_states(self):
         overlay=UMS9632/'devices/u30pro/overlay'
         names=('etc/init.d/u30pro-charge-mode','usr/libexec/u30pro-charge-mode',

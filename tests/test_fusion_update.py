@@ -572,6 +572,60 @@ class Update(Device):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('no previous version', result.stderr)
 
+    # the running system is the installed one, on the kernel of the release before
+    ON_OLD_KERNEL = 'is_root() { [ "$1" = "$DISK/openwrt" ]; }; uname() { echo 6.18.67; }; '
+
+    def bundle_with_a_new_kernel(self):
+        """The installed system still has the modules of an earlier kernel; the release brings those of its own."""
+        for name, data in (('6.18.54/wifi.ko', b'earlier'), ('6.18.67/wifi.ko', b'running'), ('6.18.67/own.ko', b'own')):
+            path = self.disk / 'openwrt/lib/modules' / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        (self.new_release / 'payload/mu300-openwrt.tar.gz').write_bytes(
+            tar_gz({**image_files(NEW), 'lib/modules/6.18.71/wifi.ko': b'image'}))
+        return self.signed_bundle()[0]
+
+    def modules(self, system):
+        top = self.disk / system / 'lib/modules'
+        return {str(p.relative_to(top)): p.read_bytes() for p in top.rglob('*') if p.is_file()}
+
+    def test_modules_of_earlier_kernels_stay_behind_and_a_rollback_has_them(self):
+        path = self.bundle_with_a_new_kernel()
+        had = self.modules('openwrt')
+        result = self.run_updater(self.ON_OLD_KERNEL + f'OPERATION=apply; apply --bundle "{path}"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_updated()
+        self.assertEqual(self.modules('openwrt'),
+                         {'6.18.71/wifi.ko': b'image', '6.18.67/wifi.ko': b'running', '6.18.67/own.ko': b'own'})
+        self.assertEqual(self.modules('openwrt.old'), had)
+        result = self.run_updater('OPERATION=rollback; rollback')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.modules('openwrt'), had)
+        self.assertEqual(self.boot()[:48 << 20], self.installed_boot[:48 << 20])
+
+    def test_a_system_cut_off_from_its_own_boot_has_the_modules_of_the_kernel_that_starts(self):
+        # power lost between the switch and the boot, in an update and in a rollback: the old kernel starts the new
+        # system. Without its modules there is no Wi-Fi and no modem.
+        path = self.bundle_with_a_new_kernel()
+        result = self.run_updater(self.ON_OLD_KERNEL + 'py() { case $1 in boot-write) exit 99 ;; esac; '
+                                  'python3 "$LIB/fusion_update.py" --root "$ROOT" "$@"; }; '
+                                  f'OPERATION=apply; apply --bundle "{path}"')
+        self.assertEqual(result.returncode, 99, result.stdout + result.stderr)
+        self.assertEqual(self.boot(), self.installed_boot)
+        self.assertEqual((self.disk / 'openwrt/sbin/init').read_bytes(), image_files(NEW)['sbin/init'])
+        self.assertEqual(self.modules('openwrt').get('6.18.67/wifi.ko'), b'running')
+
+        shutil.rmtree(self.disk / 'openwrt')
+        (self.disk / 'openwrt.old').rename(self.disk / 'openwrt')
+        result = self.run_updater(self.ON_OLD_KERNEL + f'OPERATION=apply; apply --bundle "{path}"')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = self.run_updater('mv() { case "$*" in *openwrt.broken*) exit 99 ;; esac; command mv "$@"; }; '
+                                  'OPERATION=rollback; rollback')
+        self.assertEqual(result.returncode, 99, result.stdout + result.stderr)
+        self.assertEqual(self.boot()[:48 << 20], self.installed_boot[:48 << 20])
+        self.assertEqual((self.disk / 'openwrt/sbin/init').read_bytes(), image_files(NEW)['sbin/init'])
+        self.assertEqual(self.modules('openwrt').get('6.18.67/wifi.ko'), b'running')
+
     def test_an_uploaded_release_is_checked_then_installed_and_deleted(self):
         # the System update page uploads a release to one file; inspect-file checks it, apply-file installs it
         state = self.disk / '.fusion-update'

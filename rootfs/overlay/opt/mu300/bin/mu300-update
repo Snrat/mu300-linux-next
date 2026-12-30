@@ -194,10 +194,46 @@ keep_list() {
 vendor_list() {
     case $1 in
         ubuntu) echo "opt/mu300/android usr/lib/firmware" ;;
-        # lib/modules: the release only ships modules for the kernel it was built with, so a hand-built set for
-        # another kernel (the experimental 6.18 port) would be thrown away by an update without this
+        # lib/modules: the release only ships modules for the kernel it was built with; what the user added for it,
+        # and a set for another kernel, would be thrown away without this. kernels_left names what does not come along
         openwrt) echo "opt/mu300/android opt/mu300/vendor lib/firmware lib/modules" ;;
     esac
+}
+
+# kernel_release NAME: whether NAME is a kernel release such as 6.18.71 or 6.18.71-u30pro-p1, and not a name of the
+# user's own such as 8812au-5.13.6, 2026.12.30-drivers or 6.18.54.bak
+kernel_release() {
+    case $1 in [0-9]*.[0-9]*.[0-9]*) ;; *) return 1 ;; esac
+    case $1 in *[!A-Za-z0-9._+-]*) return 1 ;; esac
+    _ka=${1%%.*}; _kc=${1#*.}; _kb=${_kc%%.*}; _kc=${_kc#*.}
+    case $_ka$_kb in *[!0-9]*) return 1 ;; esac
+    [ ${#_ka} -le 2 ] || return 1
+    case ${_kc#"${_kc%%[!0-9]*}"} in ''|-*|+*) return 0 ;; esac
+    return 1
+}
+
+# kernels_left OLD NEW: the directories in OLD's lib/modules that an update does not copy: modules of earlier kernels
+# that nothing starts any more. Every update used to copy them again, so each new kernel left another 25 MB in the
+# system and in <os>.old. Only for a Fusion image: its own kernel is written right after the switch, and a rollback
+# takes the old system together with its boot. Elsewhere "kernel" and "rollback-boot" can start an older kernel under
+# the new system. Always kept: the modules of NEW's kernel, and of the running one - its boot stays in place until the
+# new one is written, and is back before the systems when a rollback is interrupted. When it is not clear which kernel
+# that is (OLD is not the running system, or has no modules for it), and when NEW has no modules, all are kept.
+kernels_left() {
+    case $(cat "$2$VERSION_FILE" 2>/dev/null) in
+        mu300-fusion-*|u30pro-fusion-*|f50pro-fusion-*) ;;
+        *) return 0 ;;
+    esac
+    is_root "$1" && _mrun=$(uname -r) && [ -n "$_mrun" ] && [ -d "$1/lib/modules/$_mrun" ] || return 0
+    _mnew=
+    for _md in "$2"/lib/modules/[0-9]*.[0-9]*; do [ ! -d "$_md" ] || _mnew=1; done
+    [ -n "$_mnew" ] || return 0
+    for _md in "$1"/lib/modules/*; do
+        # another name, a link or a plain file is the user's own
+        [ "${_md##*/}" != "$_mrun" ] && kernel_release "${_md##*/}" || continue
+        { [ -d "$_md" ] && [ ! -L "$_md" ]; } || continue
+        { [ -e "$2/lib/modules/${_md##*/}" ] || [ -L "$2/lib/modules/${_md##*/}" ]; } || printf '%s ' "${_md##*/}"
+    done
 }
 
 # Backport upstream f7df326: BusyBox cp -an skips existing directories instead
@@ -205,12 +241,13 @@ vendor_list() {
 # so that used to silently lose the device's firmware/runtime on update.
 # Preserve all image entries, including symlinks; never copy through a target
 # link. find visits each directory before its contents, allowing subtree skips.
-copy_missing() {
+copy_missing() {  # copy_missing FROM TO [NAMES]: NAMES, directly in FROM, are left out (separated by spaces)
     [ -d "$1" ] && [ -d "$2" ] && [ ! -L "$2" ] || return 1
     ( cd "$1" && find . ! -name . ) | {
         skip=
         while IFS= read -r p; do
             case $p in "$skip"/*) continue ;; esac
+            case " ${3:-} " in *" ${p#./} "*) skip=$p; continue ;; esac
             if [ -e "$2/$p" ] || [ -L "$2/$p" ]; then
                 { [ -d "$2/$p" ] && [ ! -L "$2/$p" ]; } || skip=$p
                 continue
@@ -704,7 +741,12 @@ apply_one() {  # apply_one OS TAG
     # firmware and the Android userspace come from this device, never from the release
     for v in $(vendor_list "$os"); do
         [ -d "$old/$v" ] || continue
-        mkdir -p "$new/$v" && copy_missing "$old/$v" "$new/$v" || {
+        left=
+        if [ "$v" = lib/modules ]; then
+            left=$(kernels_left "$old" "$new")
+            [ -z "$left" ] || echo "  modules of earlier kernels not copied: $left"
+        fi
+        mkdir -p "$new/$v" && copy_missing "$old/$v" "$new/$v" "$left" || {
             rm -rf "$new"
             die "$os: copying the vendor files failed, nothing was changed"
         }
