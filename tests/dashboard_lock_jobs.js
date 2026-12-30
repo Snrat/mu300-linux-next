@@ -65,6 +65,7 @@ async function main() {
         'EN-DC 设置已保存，将在支持 5G 的网络模式下生效。',
         '关闭后只停止下次开机回放，已保存的网络、VoLTE 和 VoNR 设置不会被删除。',
         'VoLTE 用于 4G 通话，VoNR 用于 5G SA 通话。设置按当前查看的 SIM 保存，并跟随“开机自动应用”。',
+        'VoNR 的改动要等模组重新注册网络后才用于通话，例如在状态看板关开一次“蜂窝射频”。',
         '关闭 VoLTE 或 VoNR 不等于屏蔽全部来电和短信，传统网络业务仍可能到达。');
     for (const file of ['lock','lock-apply.sh','lock-jobs.sh']) {
         const src=fs.readFileSync(path.join(root,'root/usr/libexec/unisoc-modem',file),'utf8');

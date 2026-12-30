@@ -1161,6 +1161,7 @@ var DASH_I18N = {
 	'状态暂不可读，请刷新后重试': ['State unavailable; refresh and retry', 'Durum okunamıyor; yenileyip tekrar deneyin'],
 	'关闭后只停止下次开机回放，已保存的网络、VoLTE 和 VoNR 设置不会被删除。': ['Turning this off only disables boot replay; saved network, VoLTE and VoNR settings are kept.', 'Kapatmak yalnızca açılışta uygulamayı durdurur; ağ, VoLTE ve VoNR ayarları korunur.'],
 	'VoLTE 用于 4G 通话，VoNR 用于 5G SA 通话。设置按当前查看的 SIM 保存，并跟随“开机自动应用”。': ['VoLTE handles 4G calls and VoNR handles 5G SA calls. Settings are saved per viewed SIM and follow Apply at boot.', 'VoLTE 4G, VoNR 5G SA aramaları içindir. Ayarlar görüntülenen SIM için kaydedilir ve açılışta uygulama ayarını izler.'],
+	'VoNR 的改动要等模组重新注册网络后才用于通话，例如在状态看板关开一次“蜂窝射频”。': ['A VoNR change is used for calls once the modem has registered on the network again, for example after turning Cellular radio off and on in the Dashboard.', 'VoNR değişikliği, modem şebekeye yeniden kaydolduktan sonra aramalarda kullanılır; örneğin Durum panelinde Hücresel radyo kapatılıp açıldıktan sonra.'],
 	'关闭 VoLTE 或 VoNR 不等于屏蔽全部来电和短信，传统网络业务仍可能到达。': ['Disabling VoLTE or VoNR does not block every call or SMS; traditional network services may still arrive.', 'VoLTE veya VoNR kapatıldığında tüm aramalar ve SMS engellenmez; geleneksel şebeke hizmetleri ulaşabilir.'],
 	'调用失败': ['Request failed', 'İstek başarısız'],
 	'正在断开数据连接': ['Disconnecting data', 'Veri bağlantısı kesiliyor'],

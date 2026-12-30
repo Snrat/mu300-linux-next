@@ -70,6 +70,7 @@ return view.extend({
       '<button type="button" class="mud-btn mud-voice-switch" data-voice="'+kind+'" role="switch" aria-label="'+name+'" aria-checked="false" disabled>'+
       '<span class="mud-voice-track" aria-hidden="true"></span></button></div>';
   }).join('')}
+  <div class="mud-note">VoNR 的改动要等模组重新注册网络后才用于通话，例如在状态看板关开一次“蜂窝射频”。</div>
   <div class="mud-note">关闭 VoLTE 或 VoNR 不等于屏蔽全部来电和短信，传统网络业务仍可能到达。</div>
 </div>
 

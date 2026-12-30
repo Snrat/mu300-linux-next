@@ -64,7 +64,7 @@ if s.get('reject'): print('+CME ERROR: 3'); sys.exit(0)
 if s.get('reject_lte_clear') and cmd=='AT+SPLBAND=1,0,0,0,0,0': print('ERROR'); sys.exit(0)
 if s.get('reject_restart') and cmd.startswith('AT+SFUN='): print('ERROR'); sys.exit(0)
 for prefix,key in [('AT+SPTESTMODE=','tm'),('AT+SP5GRAN=','gran'),('AT+SPENDC=','endc'),
- ('AT+CAVIMS=','volte'),('AT+SP5GCMDS="set nr param",45,','vonr'),
+ ('AT+CAVIMS=','volte'),('AT+SP5GCMDS="set nr param",34,','vonr'),
  ('AT+SPLBAND=1,','lte'),('AT+SPLBAND=2,','nr')]:
  if cmd.startswith(prefix) and not s.get('ignore'): s[key]=cmd[len(prefix):]
 # a firmware LTE table: a cleared mask reads back as the whole table, other masks lose the bands it lacks
@@ -379,6 +379,8 @@ print('OK')
             self.assertNotIn('ifup',trace)
             self.assertNotIn('AT+IMSEN',trace)
             self.assertNotIn('AT+CASIMS=',trace)
+            self.assertEqual([line for line in trace.splitlines() if 'set nr param' in line],
+                             ['AT+SP5GCMDS="set nr param",34,1'])
 
     def test_non_voice_apply_keeps_both_live_voice_states(self):
         for shell in self.each_shell():
@@ -435,7 +437,10 @@ print('OK')
                 result=self.apply(shell,kind,value)
                 self.assertNotEqual(result.returncode,0,(kind,fault))
                 self.assertFalse((self.state/kind).exists())
-                self.assertNotIn('SFUN',(self.tmp/'commands').read_text())
+                trace=(self.tmp/'commands').read_text()
+                self.assertNotIn('SFUN',trace)
+                # A mismatch is reported; no other parameter number is tried.
+                self.assertEqual(trace.count('set nr param'),int(kind=='vonr'))
 
     @requires('linux', why='the lock jobs read /proc/uptime and the boot id and parse replies with BusyBox or GNU awk')
     def test_voice_only_replay_is_early_once_and_never_restarts(self):
@@ -448,6 +453,7 @@ print('OK')
             self.assertTrue((self.tmp/'marker').exists())
             trace=(self.tmp/'commands').read_text()
             self.assertEqual(trace.count('AT+CAVIMS=0'),1)
+            self.assertEqual(trace.count('AT+SP5GCMDS="set nr param",34,1'),1)
             self.assertNotIn('SFUN',trace)
             self.assertNotIn('AT+IMSEN',trace)
             self.assertEqual(self.script(shell,self.lock,'replay','late',**self.extra).returncode,0)

@@ -159,7 +159,11 @@ voice_set() {
     case $val in on) bit=1 ;; off) bit=0 ;; *) return 1 ;; esac
     case $kind in
         volte) cmd="AT+CAVIMS=$bit" ;;
-        vonr) cmd="AT+SP5GCMDS=\"set nr param\",45,$bit" ;;
+        # Measured on F50s (22C modem firmware): 34 changes the state that
+        # "get nr synch_param",42 reports; 45 answers OK and leaves it as it was.
+        # Not measured on the other models. Do not try a second number after a
+        # mismatch: OK does not say what it set.
+        vonr) cmd="AT+SP5GCMDS=\"set nr param\",34,$bit" ;;
         *) return 1 ;;
     esac
     reply=$(lock_at "$cmd" "$timeout") || status=$?
