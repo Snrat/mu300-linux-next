@@ -2,13 +2,21 @@
 """Validate a TF payload at packaging time; emit size/inode and integrity data."""
 import hashlib
 import posixpath
+import runpy
 import sys
 import tarfile
 from pathlib import Path
 
+# The one rule for files that belong to a single device; build-release.py checks finished MU300 archives with it.
+AUDIT = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'installer/backend/boot_payload.py'))['audit_public_rootfs']
+
 
 def manifest(stage):
     stage = Path(stage)
+    # Every package of every model passes here: firmware, calibration or keys of the device a build was tried on
+    # must never reach an archive. The installer takes those files from the user's own device.
+    with (stage / 'mu300-openwrt.tar.gz').open('rb') as stream:
+        AUDIT(stream)
     members = {}
     kib = 0
     with tarfile.open(stage / 'mu300-openwrt.tar.gz', 'r:gz') as archive:

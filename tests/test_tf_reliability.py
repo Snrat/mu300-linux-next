@@ -138,6 +138,34 @@ class PayloadManifest(unittest.TestCase):
                     digest, name = line.split()
                     self.assertEqual(digest, hashlib.sha256((root / name).read_bytes()).hexdigest())
 
+    def test_files_of_a_single_device_are_refused(self):
+        """The Pro archives pass no later check for these files, so the step every package shares refuses them."""
+        spec = importlib.util.spec_from_file_location('tf_manifest', TOOLS / 'tf-payload-manifest.py')
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        blob, link = tarfile.REGTYPE, tarfile.SYMTYPE
+        for extra, kind, refused in [('./opt/mu300/android/dev-properties/properties_serial', blob, True),
+                                     ('./lib/firmware/bt_configure_pskey.ini', blob, True),
+                                     ('./opt/mu300/vendor/u30pro/modem/map.tsv', blob, True),
+                                     ('./odm/firmware/aic8800/fmacfw.bin', blob, True),
+                                     # the link to the driver's firmware directory is part of every Pro root
+                                     ('./odm/firmware/aic8800', link, False)]:
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for name in ('boot-linux.img', 'android-bootchain.sh', 'bootchain.sh'):
+                    (root / name).write_bytes(b'test')
+                with tarfile.open(root / 'mu300-openwrt.tar.gz', 'w:gz') as archive:
+                    for name in ('./bin/busybox', './sbin/procd', './sbin/init', './etc/uci-defaults/90-mu300', './etc/init.d/mu300-vendor'):
+                        m = tarfile.TarInfo(name); m.size = 4
+                        archive.addfile(m, io.BytesIO(b'test'))
+                    m = tarfile.TarInfo(extra); m.type = kind
+                    if kind == link: m.linkname = '/lib/firmware'
+                    archive.addfile(m)
+                if refused:
+                    with self.assertRaisesRegex(ValueError, 'device vendor data: ' + extra[2:]): module.manifest(root)
+                else:
+                    module.manifest(root)
+                self.assertEqual((root / 'payload.sha256').exists(), not refused)
+
     def test_existing_built_rootfs_is_compatible(self):
         rootfs = TOP / 'openwrt/mu300-openwrt-tf-7.2-rootfs.tar.gz'
         if not rootfs.exists(): self.skipTest('no local built rootfs')
