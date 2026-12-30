@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -63,6 +64,19 @@ func withoutMTP(value string) (string, error) {
 	return strings.Join(target, ","), nil
 }
 
+// sameFunctions reports whether VALUE (sys.usb.state) names the functions of TARGET, in any order.
+func sameFunctions(value, target string) bool {
+	split := func(text string) []string {
+		parts := strings.Split(strings.ToLower(text), ",")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		slices.Sort(parts)
+		return parts
+	}
+	return slices.Equal(split(value), split(target))
+}
+
 func transportError(err error) bool {
 	switch fault.Of(err) {
 	case fault.Command, fault.Connection, fault.IO, fault.Timeout, fault.CommandTimeout:
@@ -71,7 +85,12 @@ func transportError(err error) bool {
 	return false
 }
 
-// prepareUSB is usb_config.prepare for the client's (wired) device.
+// usbQuiet is how long a device that shows no sign of the switch must keep its connection after setprop.
+const usbQuiet = 5 * time.Second
+
+// prepareUSB is usb_config.prepare for the client's (wired) device. setprop only queues the switch, and the old
+// connection answers until Android drops it: two good rounds count once the connection dropped or sys.usb.state
+// has the new functions (contract D71). Some devices never show either, so after usbQuiet they count as well.
 func prepareUSB(c *adb.Client, bootID string, notify func(string), boundary func() error) error {
 	if c.Serial == "" || adb.WirelessSerial(c.Serial) {
 		return nil
@@ -103,9 +122,11 @@ func prepareUSB(c *adb.Client, bootID string, notify func(string), boundary func
 	if err := boundary(); err != nil {
 		return failed(err)
 	}
-	if _, err := c.Shell("setprop sys.usb.config "+sh.Quote(target), true, 10*time.Second); err != nil && !transportError(err) {
+	_, err = c.Shell("setprop sys.usb.config "+sh.Quote(target), true, 10*time.Second)
+	if err != nil && !transportError(err) {
 		return failed(err)
 	}
+	switched, quiet := err != nil, time.Now().Add(usbQuiet)
 	for time.Now().Before(deadline) {
 		if err := boundary(); err != nil {
 			return failed(err)
@@ -122,7 +143,7 @@ func prepareUSB(c *adb.Client, bootID string, notify func(string), boundary func
 				}
 			}
 			if selected == nil || selected.State != "device" {
-				stable = 0
+				switched, stable = true, 0
 				return nil
 			}
 			budget := min(5*time.Second, max(100*time.Millisecond, time.Until(deadline)))
@@ -139,12 +160,15 @@ func prepareUSB(c *adb.Client, bootID string, notify func(string), boundary func
 			if fields["BOOT"] != "" && fields["BOOT"] != bootID {
 				return usbError("Device rebooted or changed during USB reconnection; inspect again / USB 重连期间设备已重启或发生变化，请重新检查")
 			}
+			if !switched && sameFunctions(fields["STATE"], target) {
+				switched, stable = true, 0 // the rounds before had the old connection
+			}
 			if fields["BOOT"] == bootID {
 				stable++
 			} else {
 				stable = 0
 			}
-			if stable >= 2 {
+			if stable >= 2 && (switched || !time.Now().Before(quiet)) {
 				id, err := c.Shell("id -u", true, budget)
 				if err != nil {
 					return err
@@ -161,7 +185,7 @@ func prepareUSB(c *adb.Client, bootID string, notify func(string), boundary func
 		case err == errDone:
 			return nil
 		case err != nil && transportError(err):
-			stable = 0
+			switched, stable = true, 0
 		case err != nil:
 			return failed(err)
 		}
