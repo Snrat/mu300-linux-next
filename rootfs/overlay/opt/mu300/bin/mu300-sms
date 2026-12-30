@@ -1071,7 +1071,7 @@ cmd_thread() {
     done
     [ -n "$f" ] || { pool_unlock; die "no message $*"; }
     peer=$(hdr "$f" from); [ -n "$peer" ] || peer=$(hdr "$f" to)
-    echo "address: $peer"
+    printf 'address: %s\n' "$peer"      # dash's echo would read a backslash in it
     # (compared as text: awk would take two 20-digit numbers for the same number)
     ids_newest_first | ( cd "$MSGDIR" && WANT=$peer LC_ALL=C xargs awk '
         BEGIN { want = ENVIRON["WANT"] "" }
