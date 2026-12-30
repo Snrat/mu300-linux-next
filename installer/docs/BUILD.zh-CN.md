@@ -27,8 +27,9 @@ go test ./...
 
 - **Windows x64**：`Fusion-Installer.exe`（`-H windowsgui`，不弹控制台）和 `fusion-install.exe`，在构建机上不用 cgo 编译。
 - **macOS**：`gui-native.yml` 在 macOS 运行器上编出 Apple 芯片（arm64）版并做 ad hoc 签名；不支持 Intel Mac（用户 2026-12-06 决定）。
-  没有 Apple Developer ID 签名和公证；用户第一次打开要在访达里按住 Control 点按并选“打开”，或对解压目录运行
-  `xattr -dr com.apple.quarantine`。没有实机，只有 CI 上的构建和测试。
+  没有 Apple Developer ID 签名和公证，第一次打开会被 macOS 拦下：用户到“系统设置 → 隐私与安全性”点“仍要打开”
+  （macOS 14 及以前也可以在访达里按住 Control 点按并选“打开”），或对解压目录运行 `xattr -dr com.apple.quarantine`。
+  没有实机，只有 CI 上的构建和测试。
 - **Linux x86_64**：`gui-native.yml` 在 Ubuntu 运行器上编出（图形界面需要 X11/Wayland 开发库）。WSL 没有 USB，只能用无线 ADB。
 - **ADB**：`installer/platform-tools.json`、`platform-tools-macos.json`、`platform-tools-linux.json` 固定版本和 SHA-256，
   macOS 的 adb 是 platform-tools 原样的通用程序。压缩包要事先放进构建机的目录，工具只核对、不下载；更换版本前先问用户。

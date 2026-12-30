@@ -86,7 +86,7 @@ Fusion 把三个原本分开维护的项目合到一起：dikeckaan 的 MU300 �
 2. 完整解压，用 USB 连接设备（也可以用无线 ADB）。
 3. 打开安装器：
    - Windows：双击 `Fusion-Installer.exe`（图形界面），命令行用 `fusion-install.exe`；
-   - macOS：`Fusion-Installer`，命令行用 `fusion-install`。程序没有经过 Apple 公证，第一次在访达里按住 Control 点按它、选「打开」；
+   - macOS：`Fusion-Installer`，命令行用 `fusion-install`。程序没有经过 Apple 公证，第一次打开会被拦下：到「系统设置 → 隐私与安全性」点「仍要打开」（macOS 14 及以前也可以在访达里按住 Control 点按它、选「打开」）；
    - Linux：`Fusion-Installer`（需要 X11 或 Wayland），命令行用 `fusion-install`。当前用户要能访问 USB 设备（Android 的 udev 规则，或用 sudo）；WSL 里只能用无线 ADB。
 4. 安装器读取设备身份，核对安装包的签名和组件，再为这个机型准备安装文件。分区、格式化或任何写入之前，都会先显示计划并要求确认。
 

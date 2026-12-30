@@ -331,7 +331,8 @@ esac
                 self.assertIn(text, guide)
             self.assertNotIn('xattr', guide)
         for edition, text in (('macos', 'xattr -dr com.apple.quarantine'), ('macos', 'Apple 芯片'),
-                              ('linux', 'udev')):
+                              # macOS 15 no longer opens an unnotarized program by Control-click
+                              ('macos', '隐私与安全性'), ('macos', 'Privacy & Security'), ('linux', 'udev')):
             self.assertIn(text, BUNDLE['guide'](edition))
         # the products composed from it are the releases, with no host program
         for target in BUNDLE['TARGETS']:

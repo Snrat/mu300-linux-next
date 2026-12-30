@@ -119,11 +119,13 @@ EDITIONS = {'windows': 'windows-x64', 'macos': 'macos-arm64', 'linux': 'linux-x6
 OPEN = {
     'windows': ('双击 Fusion-Installer.exe（图形界面）；命令行用 fusion-install.exe。',
                 'Open Fusion-Installer.exe (graphical); fusion-install.exe on the command line.'),
-    'macos': ('打开 Fusion-Installer；命令行用 fusion-install。只支持 Apple 芯片的 Mac。程序没有经过 Apple 公证，第一次打开时在访达里'
-              '按住 Control 点按它，选“打开”；或者在终端里对解压目录运行 xattr -dr com.apple.quarantine 目录。',
+    'macos': ('打开 Fusion-Installer；命令行用 fusion-install。只支持 Apple 芯片的 Mac。程序没有经过 Apple 公证，第一次打开会被拦下：'
+              '到“系统设置 → 隐私与安全性”点“仍要打开”（macOS 14 及以前也可以在访达里按住 Control 点按它，选“打开”）；'
+              '或者在终端里对解压目录运行 xattr -dr com.apple.quarantine 目录。',
               'Open Fusion-Installer; fusion-install on the command line. Only Macs with Apple silicon are supported. '
-              'The programs are not notarized by Apple: the first time, Control-click the program in Finder and choose '
-              'Open, or run xattr -dr com.apple.quarantine on the extracted folder.'),
+              'The programs are not notarized by Apple, so the first start is blocked: allow it in System Settings, '
+              'Privacy & Security, Open Anyway (up to macOS 14, Control-click and Open also works), or run '
+              'xattr -dr com.apple.quarantine on the extracted folder.'),
     'linux': ('运行 Fusion-Installer（图形界面，需要 X11 或 Wayland）；命令行用 fusion-install。当前用户要能访问 USB 设备'
               '（Android 的 udev 规则，或用 sudo 运行）；WSL 里只能用无线 ADB。',
               'Run Fusion-Installer (graphical, needs X11 or Wayland); fusion-install on the command line. Your user '
