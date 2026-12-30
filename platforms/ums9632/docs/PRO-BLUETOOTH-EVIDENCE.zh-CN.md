@@ -38,13 +38,13 @@
   MU300，也不调用继承的 `/opt/mu300/bin/bluetooth-start`。
 - 注册失败、UART 无应答和 vendor command 拒绝均返回错误，不重置 Wi-Fi
   或强行修改省电策略。网页和密钥、ACL、SSE 见
-  [公共说明](BLUETOOTH-GATEWAY.zh-CN.md)。
+  [公共说明](../../../docs/BLUETOOTH-GATEWAY.zh-CN.md)。
 
 2026-11-17 已在用户的 U30 Pro 上完成 Linux A 槽配套内核／253 个模块更新，
 实际确认 UART H4 初始化、蓝牙开启／关闭、BLE 发现 5 台设备、厂商／服务
 广播资料、经典扫描启动／停止、6 实例能力及双广播的注册／到期／停止。
 Wi-Fi、USB 网络和蜂窝连接保持正常；详细范围和保留项见
-[实机记录](BLUETOOTH-GATEWAY.zh-CN.md)。
+[实机记录](../../../docs/BLUETOOTH-GATEWAY.zh-CN.md)。
 
 真实配对、BLE GATT／RFCOMM 外设收发、长期共存与系统挂起仍待实测，
 F50 Pro 本轮未接入验证，不能将 U30 Pro 一台机器的结果当成两个产品全批次支持。
