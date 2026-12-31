@@ -160,6 +160,9 @@ class Gateway:
     def chip_reset(self):
         """The combo chip was power-cycled (wcn-reopen, after Wi-Fi). Not under the lock and not as a job: whoever has
         those may be waiting for the controller that has gone."""
+        if self.starting:
+            Path(CHIP_RESET).touch()   # initialize() looks for it
+            return
         self.reset_pending = True
         if self.reset_task is None:
             self.reset_task = asyncio.create_task(self.after_chip_reset())
@@ -587,22 +590,23 @@ class Gateway:
         # BlueZ keeps manual power across a gateway-only restart. At boot its
         # AutoEnable=false policy leaves the radio off unless explicitly opted in.
         self.desired_on = self.wanted = self.config['autostart'] or self.powered()
-        if Path(CHIP_RESET).exists():
-            Path(CHIP_RESET).unlink(missing_ok=True)
-            try:
-                await self.detach()
-            except (Invalid, OSError, asyncio.TimeoutError):
-                self.error = 'bluetooth_activation_failed'
-        if self.desired_on:
-            try:
-                await self.start_configured()
-            except (Invalid, OSError, asyncio.TimeoutError):
-                self.error = 'bluetooth_activation_failed'
-        elif self.config['alias']:
-            try:
-                await self.apply_alias()
-            except Invalid:
-                self.error = 'bluetooth_alias_apply_failed'
+        async with self.lock:   # a chip reset from here on waits for its turn
+            if Path(CHIP_RESET).exists():
+                Path(CHIP_RESET).unlink(missing_ok=True)
+                try:
+                    await self.detach()
+                except (Invalid, OSError, asyncio.TimeoutError):
+                    self.error = 'bluetooth_activation_failed'
+            if self.desired_on:
+                try:
+                    await self.start_configured()
+                except (Invalid, OSError, asyncio.TimeoutError):
+                    self.error = 'bluetooth_activation_failed'
+            elif self.config['alias']:
+                try:
+                    await self.apply_alias()
+                except Invalid:
+                    self.error = 'bluetooth_alias_apply_failed'
 
     async def run(self):
         Path(SOCKET).parent.mkdir(mode=0o700, parents=True, exist_ok=True)

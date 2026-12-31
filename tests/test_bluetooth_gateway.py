@@ -638,6 +638,27 @@ class ChipResetTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.note.exists())
         self.calls.clear();await g.initialize();self.assertEqual(self.calls,[])
 
+    async def test_a_reset_while_the_gateway_starts(self):
+        # before it knows BlueZ's state: left as a note for itself; while it switches the controller on: after that
+        g=self.gateway
+        g.config['autostart']=True;g.starting=True
+        async def know():
+            self.assertEqual(await g.dispatch({'action':'chip_reset'}),{'ok':True})
+            self.assertIsNone(g.reset_task);self.assertTrue(self.note.exists())
+            self.running=True;g.bluez.objects={AD:{ADAPTER:{'Powered':True}}};g.bluez.select('hci0')
+        g.bluez.start=know
+        activate=g.activate.side_effect;active=[]
+        async def slow():
+            active.append(1);self.assertEqual(len(active),1,'two activations at once')
+            if len(self.calls)==2:g.chip_reset()
+            await asyncio.sleep(.05);activate();active.pop()
+        g.activate.side_effect=slow
+        await g.initialize()
+        self.assertEqual(self.calls[:2],['stop','start'])
+        while g.reset_task:await asyncio.sleep(.01)
+        self.assertEqual(self.calls,['stop','start']*2)
+        self.assertEqual(g.status()['power_state'],'on')
+
     async def test_requests_waiting_for_the_dead_controller_do_not_block_it(self):
         await self.switch_on()
         g=self.gateway
