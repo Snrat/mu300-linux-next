@@ -495,7 +495,7 @@ class OpenWrtWifiClient(ShellTest):
         self.stub('pgrep', 'exit 1')
         # OpenWrt has no pkill (and the host's would kill other processes that match)
         self.stub('pkill', 'exit 127')
-        self.stub('iw', 'case "$*" in *info) printf "\\ttype managed\\n" ;;\n'
+        self.stub('iw', 'case "$*" in *info) printf "\\ttype %s\\n" "$(cat "$STUBLOG/iftype" 2>/dev/null || echo managed)" ;;\n'
                   '  *link) [ -e "$STUBLOG/assoc" ] && echo "Connected to 02:00:00:00:00:01 (on wlan0)" || echo "Not connected." ;;\nesac')
         # the supplicant: the configuration it was started with, joined at once unless $STUBLOG/never
         self.stub('wpa_supplicant', LOG + 'cp "$5" "$STUBLOG/used"; : > "$STUBLOG/supplicant"')
@@ -518,7 +518,8 @@ class OpenWrtWifiClient(ShellTest):
     def fresh(self, openwrt=True, firewall=True):
         for name in ('events', 'locks', 'used', 'supplicant', 'never', 'noresolv', 'dnsmasq-up', 'addr', 'assoc', 'shared',
                      'fw4-up', 'fw-disabled', 'share-refuse', 'share-nonets', 'share-stuck', 'ap-disabled', 'lan-ipaddr',
-                     'lan-netmask', 'br-lan', 'routes', 'leave-job', 'second-ap', 'radio-disabled', 'link'):
+                     'lan-netmask', 'br-lan', 'routes', 'leave-job', 'second-ap', 'radio-disabled', 'link',
+                     'iftype'):
             (self.tmp / name).unlink(missing_ok=True)
         # the firewall is up, as it is for any join but the one at boot
         if firewall:
@@ -1410,7 +1411,17 @@ class OpenWrtWifiClient(ShellTest):
             self.fresh()
             (self.tmp / 'link').write_text(link)
             self.assertEqual(reopen().returncode, 1, "the hotspot's")
+            # a running access point is wcn-reopen's also with scan mode armed for the next boot, or with the session
+            # file of a network the user left by switching the hotspot on
+            (self.tmp / 'iftype').write_text('AP\n')
+            self.conf.write_text('SSID=Home\nPSK=password1\nENABLE=1\n')
+            self.assertEqual(self.script(shell, self.wifi, 'scan-mode', 'on').returncode, 0)
+            self.active.write_text('1\n')
+            self.assertEqual(reopen().returncode, 1)
+            self.assertFalse([e for e in self.events() if e.startswith(('ip link set', 'wpa_supplicant'))])
             self.assertFalse(self.changes())
+            for path in (self.tmp / 'iftype', self.active, self.scan, self.conf):
+                path.unlink()
             # scan mode, or the hotspot switched off: no network to join
             (self.tmp / 'ap-disabled').write_text('1\n')
             self.assertEqual(reopen().returncode, 0)

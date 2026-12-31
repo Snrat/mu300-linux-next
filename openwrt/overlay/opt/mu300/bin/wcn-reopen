@@ -44,5 +44,9 @@ wcn_radio() {
 
 # Bluetooth is in the same chip. Its gateway knows whether a controller is attached and whether it was on, and
 # attaches it anew; without that it answers nothing until the next boot, and cannot even be switched off.
-[ ! -S /run/unisoc-bluetooth/control.sock ] || ubus -t 10 call unisoc-bluetooth chip_reset '{}' >/dev/null ||
-    logger -t mu300-wcn "Bluetooth was not told of the WCN reset"
+# A gateway that is just being restarted finds the note.
+if [ -d /run/unisoc-bluetooth ]; then
+    : > /run/unisoc-bluetooth/chip-reset
+    ubus -t 10 call unisoc-bluetooth chip_reset '{}' 2>/dev/null | grep -q '"ok": *true' ||
+        logger -t mu300-wcn "the Bluetooth gateway did not answer after the WCN reset; it is told when it starts"
+fi

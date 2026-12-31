@@ -4,7 +4,6 @@ No fault injection on a device, no real wireless changes.
 """
 import shutil
 import re
-import socket
 import subprocess
 import tempfile
 import unittest
@@ -525,24 +524,32 @@ config_get() {
         script = script.replace('/run/mu300-wcn-reopen.lock', str(self.tmp / 'lock'))
         # Bluetooth, in the same chip: its gateway (when it runs) is told once Wi-Fi has been reopened, and also when
         # there is no Wi-Fi to reopen
-        gateway = self.tmp / 'control.sock'
-        script = script.replace('/run/unisoc-bluetooth/control.sock', str(gateway))
-        self.stub('ubus', 'echo "ubus $*" >> "$STUBLOG/wifi"')
+        gateway = self.tmp / 'gateway'
+        script = script.replace('/run/unisoc-bluetooth', str(gateway))
+        self.stub('ubus', '[ -e "$STUBLOG/gateway/chip-reset" ] && echo "ubus $*" >> "$STUBLOG/wifi"\n'
+                  'printf \'{\\n\\t"ok": %s\\n}\\n\' "${ANSWER:-true}"')
+        self.stub('logger', 'echo "$*" >> "$STUBLOG/logged"')
         # a radio that is wifi-client's station is its own to reopen: "wifi down" would delete the interface
         script = script.replace('/opt/mu300/bin/wifi-client', str(self.stubs / 'wifi-client'))
         self.stub('wifi-client', '[ "$*" = reopen ] || exit 90; exit "${STATION:-1}"')
         told = "ubus -t 10 call unisoc-bluetooth chip_reset {}"
         for shell in self.each_shell():
-            with socket.socket(socket.AF_UNIX) as server:
-                server.bind(str(gateway))
-                for disabled, wifi in (('0', ['down radio0', 'up radio0']), ('1', [])):
-                    (self.tmp / 'wifi').unlink(missing_ok=True)
-                    self.assertEqual(self.sh(shell, script, DISABLED=disabled).returncode, 0)
-                    self.assertEqual((self.tmp / 'wifi').read_text().splitlines(), wifi + [told])
-                (self.tmp / 'wifi').unlink()
-                self.assertEqual(self.sh(shell, script, STATION='0').returncode, 0)
-                self.assertEqual((self.tmp / 'wifi').read_text().splitlines(), [told])
-            gateway.unlink()
+            gateway.mkdir()
+            for disabled, wifi in (('0', ['down radio0', 'up radio0']), ('1', [])):
+                (self.tmp / 'wifi').unlink(missing_ok=True)
+                self.assertEqual(self.sh(shell, script, DISABLED=disabled).returncode, 0)
+                self.assertEqual((self.tmp / 'wifi').read_text().splitlines(), wifi + [told])
+            (self.tmp / 'wifi').unlink()
+            self.assertEqual(self.sh(shell, script, STATION='0').returncode, 0)
+            self.assertEqual((self.tmp / 'wifi').read_text().splitlines(), [told])
+            # a gateway that is being restarted: rpcd's plugin answers "not ok" and exits 0; the note stays for it
+            said = lambda: [e for e in (self.tmp / 'logged').read_text().splitlines() if 'Bluetooth' in e]
+            self.assertEqual(said(), [])
+            self.assertEqual(self.sh(shell, script, ANSWER='false').returncode, 0)
+            self.assertEqual(len(said()), 1)
+            self.assertTrue((gateway / 'chip-reset').exists())
+            (self.tmp / 'logged').unlink()
+            shutil.rmtree(gateway)
             for binding in ('phy', 'path', 'unbound'):
                 for disabled in ('0', '1'):
                     (self.tmp / 'wifi').unlink(missing_ok=True)

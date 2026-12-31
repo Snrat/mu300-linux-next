@@ -802,10 +802,12 @@ case ${1:-status} in
     owns-radio) owns_radio ;;
     # (OpenWrt: wcn-reopen) the chip was reset: 1 when the radio is not this script's station. Otherwise its interface is
     # closed and opened again, which powers the chip on and tells the supplicant's side that the old link is gone, and
-    # the network is joined anew; one that cannot be joined gives the hotspot back, as at boot.
+    # the network is joined anew; one that cannot be joined gives the hotspot back, as at boot. An access point is not
+    # this script's, whatever is armed for the next boot or left from a session the user ended by switching the hotspot
+    # on (its type stays AP until the chip is powered on again).
     reopen)
-        owns_radio || exit 1
         lock
+        [ "$(iface_type)" != AP ] && owns_radio || exit 1
         case "$(ip link show dev "$IFACE" 2>/dev/null)" in *[\<,]UP[,\>]*)
             ip link set "$IFACE" down 2>/dev/null
             ip link set "$IFACE" up 2>/dev/null ;;
