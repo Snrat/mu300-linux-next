@@ -96,6 +96,113 @@ int main(void) {
 }
 ''')
 
+    def test_the_receive_buffer_of_the_bluetooth_port_outlives_the_port(self):
+        """Closing the port does not stop the chip's channel: with Wi-Fi on, the chip can still write a late packet."""
+        tty = (MOD / 'sprdbt_tty/tty-pcie/tty.c').read_text()
+        self.run_c(r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+#define pr_err(...) ((void)0)
+#define pr_info(...) ((void)0)
+enum { MTTY_STATE_CLOSE, MTTY_STATE_OPEN };
+#define BT_RX_MAX_NUM 4
+#define BT_RX_DMA_SIZE 2048
+struct device { int x; }; struct platform_device { struct device dev; };
+struct dma_buf { unsigned long vir, phy; int size; };
+typedef struct mbuf_t { struct mbuf_t *next; unsigned char *buf; unsigned long phy; int len; } mbuf_t;
+struct mutex { int x; }; struct file { int x; }; struct tty_struct { void *driver_data; };
+struct mtty_device { struct platform_device *pdev; struct mutex stat_mutex; int state; };
+static struct platform_device pdev; static struct mtty_device mtty={&pdev}, *mtty_dev=&mtty;
+static struct device *dm_rx_t; static unsigned long dm_rx_phy[BT_RX_MAX_NUM]; static unsigned char *dm_rx_ptr[BT_RX_MAX_NUM];
+static mbuf_t nodes[BT_RX_MAX_NUM], *pushed; static int bt_rx_ops, bt_tx_ops0, allocated, freed, deinits, fail;
+static void mutex_lock(struct mutex *m) { (void)m; } static void mutex_unlock(struct mutex *m) { (void)m; }
+static void sprdwcn_bus_chn_deinit(int *ops) { (void)ops; deinits++; } static void sitm_cleanup(void) {}
+static int sprdwcn_bus_list_alloc(int chn, mbuf_t **head, mbuf_t **tail, int *num) {
+    memset(nodes,0,sizeof(nodes)); for (int i=0;i<*num-1;i++) nodes[i].next=&nodes[i+1]; *head=nodes; *tail=&nodes[*num-1]; return 0;
+}
+static int sprdwcn_bus_push_list(int chn, mbuf_t *head, mbuf_t *tail, int num) { pushed=head; return 0; }
+static int mtty_dmalloc(struct device *d, struct dma_buf *dm, int size) {
+    if (fail && !--fail) return -1;
+    dm->vir=(unsigned long)malloc(size); dm->phy=0x1000UL*++allocated; dm->size=size; return 0;
+}
+static void dma_free_coherent(struct device *d, int size, void *p, unsigned long phy) { assert(p && size==BT_RX_DMA_SIZE && phy); free(p); freed++; }
+''' + '\n'.join(function(tty, name) for name in ('mtty_dma_buf_alloc', 'mtty_dma_buf_free', 'mtty_close')) + r'''
+int main(void) {
+    struct tty_struct port={&mtty}; unsigned char *first; unsigned long phy;
+    fail=3; assert(mtty_dma_buf_alloc(11,BT_RX_DMA_SIZE,4)==-1 && allocated==2);   /* what there is stays for the next try */
+    assert(!mtty_dma_buf_alloc(11,BT_RX_DMA_SIZE,4) && allocated==4 && !freed);
+    first=pushed->buf; phy=pushed->phy;
+    for (int i=0;i<3;i++) {
+        mtty.state=MTTY_STATE_OPEN; mtty_close(&port,NULL); assert(mtty.state==MTTY_STATE_CLOSE && !freed && deinits==2*(i+1));
+        first[0]=0x04;                                /* the late packet */
+        assert(!mtty_dma_buf_alloc(11,BT_RX_DMA_SIZE,4) && allocated==4);
+        assert(pushed->buf==first && pushed->phy==phy && pushed->len==BT_RX_DMA_SIZE && !first[0]);
+        assert(pushed->next->next->next->buf==dm_rx_ptr[3] && dm_rx_ptr[3]!=first);
+    }
+    mtty_dma_buf_free(4); assert(freed==4); mtty_dma_buf_free(4); assert(freed==4);   /* with the driver */
+    return 0;
+}
+''')
+        self.assertIn('mtty_dma_buf_free(BT_RX_MAX_NUM);', tty[tty.index('mtty_remove('):])
+
+    def test_every_time_the_chip_goes_off_is_counted(self):
+        """Wi-Fi compares the count at its power-on: test_wifi_txc_reclaim.py."""
+        boot = (MOD / 'wcn_bsp/platform/wcn_boot.c').read_text()
+        count = boot[boot.index('static atomic_t chip_power_offs'):boot.index('EXPORT_SYMBOL_GPL(marlin_power_offs);')]
+        off = function(boot, 'chip_power_off')
+        stubs = sorted(set(re.findall(r'(?m)^\t+(\w+)\(', off)) - {'atomic_inc', 'if'})
+        self.run_c(r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+typedef struct { int v; } atomic_t;
+#define ATOMIC_INIT(n) {n}
+#define atomic_read(p) ((p)->v)
+#define atomic_inc(p) ((void)++(p)->v)
+enum wcn_sub_sys { MARLIN_BLUETOOTH };
+struct wcn_match_data { bool unisoc_wcn_pcie; };
+static struct wcn_match_data match; static struct wcn_match_data *get_wcn_match_config(void) { return &match; }
+static struct { unsigned long power_state; int wifi_need_download_ini_flag; } dev={5,1}, *marlin_dev=&dev;
+static int flag_download_done=1;
+''' + ''.join(f'#define {name}(...) ((void)0)\n' for name in stubs) + count + off + r'''
+int main(void) {
+    assert(!marlin_power_offs());
+    for (int i=1;i<5;i++) { match.unisoc_wcn_pcie=i&1; dev.power_state=5; chip_power_off(MARLIN_BLUETOOTH); assert(marlin_power_offs()==i && !dev.power_state); }
+    return 0;
+}
+''')
+
+    def test_a_channel_closed_after_the_pool_has_gone_is_not_written_to(self):
+        """Bluetooth's, after a chip reset with Wi-Fi off: nothing has set the DMA engine up again when btattach ends."""
+        edma = (MOD / 'wcn_bsp/pcie/edma_engine.c').read_text()
+        self.run_c(r'''
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+struct desc { int word[8]; };
+struct dscr_ring { unsigned char *mem; struct desc *head, *tail; int size, free; struct { void *irq_spinlock_p; } lock; };
+static struct edma_info { struct { struct dscr_ring dscr_ring; } chn_sw[2]; } state;
+static struct edma_info *edma_info(void) { return &state; }
+static unsigned char *mpool_buffer;
+static int zeroed;
+static void dscr_zero(struct desc *d) { memset(d,0,sizeof(*d)); zeroed++; }
+static void kfree(void *p) { free(p); }
+''' + function(edma, 'dscr_ring_deinit') + r'''
+int main(void) {
+    struct dscr_ring *r=&state.chn_sw[1].dscr_ring;
+    unsigned char *pool=malloc(4096);
+    mpool_buffer=pool+1024; r->mem=pool; r->size=8; r->lock.irq_spinlock_p=malloc(4);
+    dscr_ring_deinit(1); assert(zeroed==1 && r->mem==pool && r->free==8 && (void *)r->head==pool && !r->lock.irq_spinlock_p);
+    free(pool); mpool_buffer=NULL; r->lock.irq_spinlock_p=malloc(4);
+    dscr_ring_deinit(1); assert(zeroed==1 && !r->mem && !r->head && !r->tail && !r->lock.irq_spinlock_p);
+    dscr_ring_deinit(1); assert(zeroed==1);
+    return 0;
+}
+''')
+
     def test_refill_no_progress_backs_off_and_progress_resumes_immediately(self):
         text = (WLAN / 'sc2355/rx.c').read_text()
         body = function(text, 'sc2355_mm_fill_buffer')

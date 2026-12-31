@@ -119,6 +119,7 @@ struct sprd_hif {
 
 	int exit;
 	atomic_t power_cnt;
+	unsigned int power_offs;	/* MU300: marlin_power_offs() at the last power-on */
 	/* MU300: one WCN power transition at a time (sprd_iface_set_power) */
 	struct mutex power_lock;
 	int flag;
@@ -318,6 +319,15 @@ static inline int sprd_hif_power_on(struct sprd_hif *hif)
 	if (start_marlin(MARLIN_WIFI)) {
 		atomic_sub(1, &hif->power_cnt);
 		return -ENODEV;
+	}
+	/*
+	 * Bluetooth can have switched the chip off and on again since Wi-Fi used it: it holds none of the frames either.
+	 * From here on only a reset can do that.
+	 */
+	if (hif->power_offs != marlin_power_offs()) {
+		hif->power_offs = marlin_power_offs();
+		if (hif->ops->tx_release)
+			hif->ops->tx_release(hif);
 	}
 
 	if (sprd_hif_post_init(hif)) {

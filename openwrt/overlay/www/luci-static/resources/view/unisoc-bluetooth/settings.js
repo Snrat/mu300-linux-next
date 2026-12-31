@@ -17,6 +17,14 @@ function input(value, type) { return E('input', { type: type || 'text', value: v
 function check(value, label) { return E('label', { 'class': 'bt-check' }, [E('input', { type: 'checkbox', checked: value || null }), E('span', {}, label)]); }
 function checked(node) { return node.querySelector('input').checked; }
 function select(items, value) { return E('select', {}, items.map(function(x) { return E('option', { value: x[0], selected: x[0] === value || null }, x[1]); })); }
+// The board's own adapter is not there while Bluetooth is off, and can be chosen all the same. An unsaved choice stays.
+function adapterOptions(state, chosen) {
+ var rows=(state.adapters || []).map(function(a){return [a.id,a.id+' · '+(a.id===state.board ? T('board_adapter')+' · ' : '')+a.Address];});
+ [[state.board,state.board+' · '+T('board_adapter')],[chosen,chosen]].forEach(function(extra){
+  if(extra[0] && !rows.some(function(row){return row[0]===extra[0];}))rows.push(extra);
+ });
+ return rows;
+}
 
 return view.extend({
  load: function() { return calls.status('{}'); },
@@ -33,8 +41,10 @@ return view.extend({
   var self = this;
   this.feedback.replaceChildren(F.message(T('working')));
   return this.call(name, args).then(function(r) {
-   var label=r.job ? 'queued' : r.acknowledged ? (r.confirmed ? 'command_confirmed' : 'command_sent') : 'completed';
-   self.feedback.replaceChildren(F.message(T(label), null, r.job || r.acknowledged && !r.confirmed ? 'info' : 'success'));
+   // "off" during a start is answered at once and done when the start has ended
+   self.offPending=name==='power' && args.enabled===false && r.power_state==='starting';
+   var label=self.offPending ? 'off_pending' : r.job ? 'queued' : r.acknowledged ? (r.confirmed ? 'command_confirmed' : 'command_sent') : 'completed';
+   self.feedback.replaceChildren(F.message(T(label), null, self.offPending || r.job || r.acknowledged && !r.confirmed ? 'info' : 'success'));
    if(r.job) self.waitingJob=r.job;
    return self.update();
   }).catch(function(e) { self.showError(e); });
@@ -68,10 +78,16 @@ return view.extend({
  },
  status: function(s) {
   this.latest = s;
+  if(this.offPending && s.power_state!=='starting' && !(s.jobs || []).some(function(j){return j.state==='running';})){this.offPending=false;this.feedback.replaceChildren();}
   if(this.smart)this.smart.update(s);
   if(this.lab)this.lab.update(s.advertising);
-  var adapterValue=this.adapter.value, adapterIds=(s.adapters || []).map(function(a){return a.id;}).join(',');
-  if(adapterIds!==this.adapterIds){this.adapterIds=adapterIds;this.adapter.replaceChildren(E('option',{value:''},T('automatic')));(s.adapters || []).forEach(function(a){this.adapter.appendChild(E('option',{value:a.id},a.id+' · '+a.Address));},this);this.adapter.value=adapterValue;}
+  var adapterValue=this.adapter.value, adapterIds=(s.adapters || []).map(function(a){return a.id;}).concat(s.board || []).join(',');
+  // The board's number is another one after a USB adapter has taken it. A choice that is not saved yet stays.
+  var savedAdapter=s.config && s.config.adapter || '';
+  if(adapterValue===this.savedAdapter && adapterValue!==savedAdapter){adapterValue=savedAdapter;this.adapterIds=null;}
+  this.savedAdapter=savedAdapter;
+  if(adapterIds!==this.adapterIds){this.adapterIds=adapterIds;this.adapter.replaceChildren(E('option',{value:''},T('automatic')));adapterOptions(s,adapterValue).forEach(function(a){this.adapter.appendChild(E('option',{value:a[0]},a[1]));},this);this.adapter.value=adapterValue;}
+  this.adapterHint.replaceChildren((s.adapters || []).some(function(a){return a.id!==s.board;}) ? T('adapter_hint') : '');
   var self = this;
   var selected=(s.adapters || []).find(function(a){return a.id===s.adapter;});
   var powerLabels={off:'powered_off',on:'on',starting:'power_starting',failed:'power_failed',unavailable:'none'};
@@ -149,9 +165,9 @@ return view.extend({
  },
  render: function(initial) {
   var self=this, cfg=initial.config || {autostart:false,adapter:'',alias:'',gateway:{enabled:false,transport:'le',devices:[],mqtt:{},http:{},subscriptions:[],serial:[]}}, g=cfg.gateway, m=g.mqtt, h=g.http;
-  this.info=E('div'); this.jobs=E('div'); this.pairing=E('div'); this.devices=E('div'); this.forwardState=E('div');
+  this.adapterHint=E('p',{'class':'bt-muted'}); this.info=E('div'); this.jobs=E('div'); this.pairing=E('div'); this.devices=E('div'); this.forwardState=E('div');
   this.feedback=E('div',{'class':'bt-feedback','aria-live':'polite'}); this.streamState=E('p',{'class':'bt-muted'},T('stream_connecting'));
-  this.autostart=check(cfg.autostart,T('auto')); this.adapter=select([['',T('automatic')]].concat((initial.adapters || []).map(function(a){return [a.id,a.id+' · '+a.Address];})),cfg.adapter); this.alias=input(cfg.alias);
+  this.autostart=check(cfg.autostart,T('auto')); this.adapter=select([['',T('automatic')]].concat(adapterOptions(initial,cfg.adapter)),cfg.adapter); this.alias=input(cfg.alias);
   var selected=(initial.adapters || []).find(function(a){return a.id===initial.adapter;});
   this.alias.placeholder=selected && selected.Alias || '';
   this.transport=select([['auto',T('all')],['le','BLE'],['bredr','Classic']],g.transport);
@@ -169,7 +185,7 @@ return view.extend({
   var root=E('div',{'class':'unisoc-bt'},[
    E('link',{rel:'stylesheet',href:L.resource('unisoc-bluetooth/style.css')}),
    E('h2',{},T('title')),E('p',{'class':'bt-muted'},T('intro')),
-   E('section',{'class':'bt-card'},[this.info,this.jobs,this.feedback,E('div',{'class':'bt-grid'},[field(T('adapter'),this.adapter),field(T('alias'),this.alias)]),this.autostart,
+   E('section',{'class':'bt-card'},[this.info,this.jobs,this.feedback,E('div',{'class':'bt-grid'},[field(T('adapter'),this.adapter),field(T('alias'),this.alias)]),this.adapterHint,this.autostart,
     E('p',{'class':'bt-muted'},T('startup_hint')),this.button(T('save_basic'),this.saveBasic,true),
     E('div',{'class':'bt-actions'},[this.button(T('power'),function(){return this.action('power',{enabled:true});},true),this.button(T('off'),function(){return this.action('power',{enabled:false});}),this.button(T('visible'),function(){return this.action('visibility',{enabled:true});}),this.button(T('refresh'),this.update)]),
     E('div',{'class':'bt-actions'},[scanMode,this.button(T('scan'),function(){return this.action('scan',{enabled:true,transport:scanMode.value});}),this.button(T('stop'),function(){return this.action('scan',{enabled:false});})]),this.pairing]),

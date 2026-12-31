@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import sys
 import time
 import base64
 import copy
@@ -14,7 +15,7 @@ from bluez import ADAPTER, BLUEZ, Bluez
 from core import Invalid, atomic_json, boolean, integer, load_config, public_config, validate
 from forward import Forwarder
 from serial_bridge import SerialBridge
-from transport import unblock_adapter
+from transport import release, unblock_adapter
 from catalog import Catalog
 from recovery import Recovery
 from commands import execute as execute_command
@@ -54,6 +55,11 @@ class Gateway:
         self.reset_task = None
         self.desired_on = self.config['autostart']
         self.wanted = self.desired_on   # what the user asked for last; desired_on follows once it is on
+        self.alias_due = False   # saved while the adapter was not there
+        self.off_asked = False   # while a start was under way
+        self.overtaken = 0   # power requests that waited for such a start, by the "off" that did not
+        self.on_board = False   # working with the board's own controller, also while that is switched off
+        self.board = asyncio.Lock()   # one at a time: attaching the board's controller, or taking its power
         self.activation = 'starting' if self.desired_on else 'off'
         self.advertising = Advertising(self.bluez, Path(config_path).parent/'advertisements.json', self.emit)
 
@@ -94,34 +100,63 @@ class Gateway:
                 state = 'on'
             elif state != 'failed':
                 state = 'unavailable' if self.desired_on and not selected else 'off'
-        return dict(snapshot, ok=True, power_state=state, sequence=self.sequence, event_id=self.event_id,
-                    config=public_config(self.config), forwarding=dict(self.forward.state),
+        return dict(snapshot, ok=True, board=self.board_id(), power_state=state, sequence=self.sequence, event_id=self.event_id,
+                    config=dict(public_config(self.config), adapter=self.chosen()), forwarding=dict(self.forward.state),
                     serial=self.serial.snapshot(), jobs=list(self.jobs.values()), error=self.error,
                     catalog=self.catalog.snapshot(),proxy=self.proxy.snapshot() if self.proxy else {'enabled':False},
                     advertising=self.advertising.snapshot())
 
-    async def transport(self, board=False):
-        """An adapter to work with; BOARD: the board's own, also beside another one."""
-        adapters = self.bluez.snapshot()['adapters']
-        if not board and adapters and (not self.config['adapter'] or any(a['id'] == self.config['adapter'] for a in adapters)):
+    def choose(self):
+        # The board's own controller gives its number up with each switch-off, and a USB adapter can have it afterwards.
+        own = self.attached() if self.on_board else ()
+        if own:
+            self.bluez.adapter = min(own)
+        elif self.on_board and self.activation != 'on':
+            self.bluez.adapter = ''
+        else:   # also while BlueZ starts again and does not show it yet
             self.bluez.select(self.config['adapter'])
+
+    def board_id(self):
+        """The board's number, or the one that it gets next."""
+        names = {a['id'] for a in self.bluez.snapshot()['adapters']}
+        return min(self.attached(), default='') or next(n for n in map('hci{}'.format, range(1000)) if n not in names)
+
+    def chosen(self):
+        """The configured adapter; the board's by the number that it has now, not by the one it was saved under."""
+        return self.board_id() if self.on_board and self.config['adapter'] else self.config['adapter']
+
+    async def transport(self):
+        """An adapter to work with: the board's own if it was that one before, else the chosen or first one that is
+        there, and the board's own if there is none."""
+        name = self.config['adapter']
+        names = {a['id'] for a in self.bluez.snapshot()['adapters']}
+        if self.on_board and self.attached():
+            self.choose()
+            return
+        if not self.on_board and names and (not name or name in names):
+            self.bluez.select(name)
+            self.on_board = self.bluez.adapter in self.attached()
             return
         # This helper has an explicit platform profile; it never probes and falls back to MU300.
-        if await self.transport_service('start'):
-            raise Invalid('bluetooth_transport_start_failed')
+        async with self.board:
+            if await self.transport_service('start'):
+                raise Invalid('bluetooth_transport_start_failed')
         # HCI creation is asynchronous. Only wait while fulfilling this explicit power request.
-        there = self.attached if board else lambda: self.bluez.snapshot()['adapters']
-        if not there():
+        if not self.attached():
             pending = self.changed
             for _ in range(20):
                 try:
                     await asyncio.wait_for(pending.wait(), .25)
                 except asyncio.TimeoutError:
                     pass
-                if there():
+                if self.attached():
                     break
                 pending = self.changed
-        self.bluez.select(self.config['adapter'])
+        own = self.attached()
+        if self.on_board and not own:
+            raise Invalid('bluetooth_transport_start_failed')   # not another adapter in its place
+        self.on_board = bool(own) and (self.on_board or not name or name in own)
+        self.choose()
 
     async def transport_service(self, action):
         process = await asyncio.create_subprocess_exec('/etc/init.d/unisoc-bt-transport', action,
@@ -140,21 +175,46 @@ class Gateway:
                 if re.search(r'/tty(BT0|S0)/hci\d+$', os.path.realpath('/sys/class/bluetooth/'+a['id']))}
 
     async def detach(self):
-        """The board's controller away from its tty. True when it was the one the gateway works with (or the only one)."""
-        if await self.transport_service('running'):
-            return False
-        gone = self.attached()
-        used = self.bluez.adapter not in {a['id'] for a in self.bluez.snapshot()['adapters']} - gone
-        if await self.transport_service('stop'):
+        """The board's controller away from its tty. True when it was the one the gateway works with (or the only one).
+        A start that a gateway before this one has left under way ends first: procd's lock, which each call of the init
+        script takes, stays with the programs that the start runs."""
+        running = not await self.transport_service('running')
+        own = self.attached()   # also one that is still going, or did not go the last time
+        names = lambda: {a['id'] for a in self.bluez.snapshot()['adapters']}
+        used = bool(running or own) and self.bluez.adapter not in names() - own
+        if running and await self.transport_service('stop'):
             raise Invalid('bluetooth_transport_stop_failed')
-        # procd ends btattach after its stop has returned; BlueZ says when the controller has gone.
+        # procd ends btattach after its stop has returned; BlueZ says when the controller has gone. It may also show one
+        # only now that btattach had just brought up.
         async def removed():
-            while gone & {a['id'] for a in self.bluez.snapshot()['adapters']}:
+            left = own
+            while left := (left | self.attached()) & names():
                 await self.bluez.state_changed.wait()
         try:
-            await asyncio.wait_for(removed(), 10)
+            await asyncio.wait_for(removed(), 10 if running else 3)
         except asyncio.TimeoutError:
             raise Invalid('bluetooth_transport_stop_timed_out')
+        return used
+
+    def board_powered(self, but=''):
+        return any(self.bluez.objects.get('/org/bluez/'+i, {}).get(ADAPTER, {}).get('Powered')
+                   for i in self.attached() if i != but)
+
+    async def release(self):
+        """Bluetooth is off, so the combo chip need not keep its power for it. The controller goes from BlueZ; the next
+        power-on sets it up as after a start of the device. Returns what detach() does. What fails here leaves the chip
+        powered, as it was, and is no failure of the switch-off."""
+        used = False
+        async with self.board:
+            try:
+                used = await self.detach()
+                if self.on_board:
+                    self.choose()
+                if not self.attached():
+                    # Not in the event loop: the driver may be busy with the chip for seconds.
+                    await asyncio.wait_for(asyncio.to_thread(release), 20)
+            except (ValueError, OSError, asyncio.TimeoutError) as error:
+                print('Bluetooth keeps the chip powered: '+(str(error) or type(error).__name__), file=sys.stderr, flush=True)
         return used
 
     def chip_reset(self):
@@ -176,11 +236,10 @@ class Gateway:
                 try:
                     await self.reattach()
                 except (Invalid, OSError, asyncio.TimeoutError):
-                    # Nothing half attached stays: the next power-on starts from the beginning.
-                    try:
-                        await self.detach()
-                    except (Invalid, OSError, asyncio.TimeoutError):
-                        pass
+                    # Nothing half attached stays: the next power-on starts from the beginning. A controller that works
+                    # stays, though, as after any start in which only one of the services failed.
+                    if not self.board_powered():
+                        await self.release()
                     self.error = 'bluetooth_activation_failed'
                     self.emit('status', {'error': self.error})
             Path(CHIP_RESET).unlink(missing_ok=True)   # not when the gateway ends before: its successor finds it
@@ -201,16 +260,19 @@ class Gateway:
                 if ours:
                     self.activation = 'off'
                     self.emit('status', {})
+                await self.release()
             elif ours or self.activation == 'failed':   # not when another adapter is in use
-                await self.start_configured(board=True)
-                self.desired_on = True
-                await self.advertising.restore()
+                self.on_board = self.on_board or ours
+                if await self.start_configured():
+                    self.desired_on = True
+                    await self.advertising.restore()
 
     async def ready(self):
-        self.bluez.select(self.config['adapter'])
+        self.choose()
         if self.starting:
             return
-        if self.bluez.snapshot()['adapters']:
+        # A start that failed because BlueZ was not there has taken the board's controller off again.
+        if self.bluez.snapshot()['adapters'] or self.desired_on and self.activation == 'failed':
             try:
                 if self.desired_on:
                     await self.start_configured()
@@ -224,9 +286,13 @@ class Gateway:
         path = '/org/bluez/' + self.bluez.adapter
         return bool(self.bluez.objects.get(path, {}).get(ADAPTER, {}).get('Powered'))
 
+    def present(self):
+        return ADAPTER in self.bluez.objects.get('/org/bluez/'+self.bluez.adapter, {})
+
     async def apply_alias(self):
         # Also retry a previously saved name if an earlier D-Bus application failed.
-        if self.bluez.snapshot()['adapters']:
+        self.alias_due = not self.present()   # one that was emptied meanwhile has to reach the controller, too
+        if not self.alias_due:
             await self.bluez.set_property(self.bluez.adapter_path(), ADAPTER, 'Alias', 's', self.config['alias'])
 
     async def activate(self):
@@ -234,7 +300,7 @@ class Gateway:
         # even after the separate board transport rfkill was enabled.
         unblock_adapter(self.bluez.adapter)
         await self.bluez.power(True)
-        if self.config['alias']:
+        if self.config['alias'] or self.alias_due:
             await self.apply_alias()
         await self.forward.configure(self.config['gateway'])
         await self.recovery.configure(self.config['gateway'])
@@ -297,19 +363,32 @@ class Gateway:
     async def reconfigure(self, candidate, replace=False):
         if any(j['state'] == 'running' for j in self.jobs.values()):
             raise Invalid('bluetooth_operation_in_progress')
-        new = validate(candidate, None if replace else self.config)
-        if new['adapter'] != self.config['adapter']:
+        before = self.config['adapter'] if replace else self.chosen()   # a backup has the number as it was saved
+        new = validate(candidate, None if replace else dict(self.config, adapter=before))
+        changed = new['adapter'] != before
+        if changed:
             await self.advertising.close()
+        else:
+            new['adapter'] = self.config['adapter']
         # Validate and persist before changing runtime. Preserve valid settings if activation fails.
         atomic_json(self.config_path, new)
         old = self.config
         self.config = new
         self.error = ''
-        self.bluez.select(new['adapter'])
+        if changed and new['adapter']:   # "automatic" goes on with the one in use
+            board = new['adapter'] == self.board_id()
+            if self.powered() and self.activation != 'off' and new['adapter'] != self.bluez.adapter:
+                # Switched on by this gateway, so nobody else would switch it off.
+                try:
+                    await self.switch_off()
+                except (Invalid, OSError, asyncio.TimeoutError) as error:
+                    self.error = str(error) or 'bluetooth_operation_failed_or_timed_out'
+            self.on_board = board
+        self.choose()
         await self.apply_alias()
         # Basic settings are independent of unfinished gateway forms. Changing
         # the startup preference must not power on a currently disabled radio.
-        if new['gateway'] == old['gateway'] and new['adapter'] == old['adapter']:
+        if new['gateway'] == old['gateway'] and not changed:
             self.emit('config', {})
             return self.status()
         await self.stop_scan_policy()
@@ -326,21 +405,68 @@ class Gateway:
         self.emit('config', {})
         return self.status()
 
-    async def start_configured(self, board=False):
+    async def start_configured(self):
+        """True when it is on: the user may have pressed "off" meanwhile."""
         self.activation = 'starting'
         self.emit('status', {})
+        failure = None
         try:
-            await (self.transport(True) if board else self.transport())
-            await self.activate()
-            if self.config['gateway']['enabled']:
-                await self.serial.configure(self.config['gateway']['serial'])
-        except Exception:
-            self.activation = 'failed'
-            raise
-        else:
-            self.activation = 'on'
+            try:
+                await self.transport()
+                await self.activate()
+                if self.config['gateway']['enabled']:
+                    await self.serial.configure(self.config['gateway']['serial'])
+            except Exception as error:
+                failure = error
+                # One of the services failed, and the controller works: it stays on.
+                if not self.off_asked and not self.board_powered():
+                    await self.release()
+            if self.off_asked:
+                self.off_asked = False
+                await self.switch_off()
+                return False
+            self.activation = 'failed' if failure else 'on'
+            if failure:
+                raise failure
+            return True
         finally:
             self.emit('status', {})
+
+    async def adapter_off(self):
+        """What went wrong, if anything: a controller that no longer answers can still be taken off its tty."""
+        try:
+            if self.present():
+                await asyncio.wait_for(self.bluez.power(False), 6)
+        except (Invalid, OSError, asyncio.TimeoutError) as error:
+            return error
+
+    def off_later(self):
+        """Taking the power from a chip that is being set up ends badly: the start ends first, and then switches off."""
+        if self.activation != 'starting':
+            return False
+        self.desired_on = self.wanted = False
+        self.off_asked = True
+        return True
+
+    async def switch_off(self):
+        self.desired_on = self.wanted = False
+        self.activation = 'off'
+        if not self.present():
+            self.choose()   # BlueZ may have started again and shown the controller only later
+        for stop in (self.advertising.close, self.stop_scan_policy):
+            try:
+                await asyncio.wait_for(stop(), 3)
+            except (Invalid, OSError, asyncio.TimeoutError):
+                pass   # both end with the adapter's power
+        await self.recovery.close()
+        await self.serial.close()
+        if self.proxy:await self.proxy.close()
+        await self.forward.configure(dict(self.config['gateway'], enabled=False))
+        failure = await self.adapter_off()
+        if not self.board_powered(but=self.bluez.adapter):   # else it is on for somebody else
+            await self.release()
+        if failure and self.powered():
+            raise failure
 
     async def configure_proxy(self):
         if not self.config['gateway']['proxy']['enabled']:
@@ -390,7 +516,7 @@ class Gateway:
         mac=address(request.get('device'))
         template=next((t for t in self.templates() if t['id']==request.get('id')),None)
         if template is None:raise Invalid('invalid_bluetooth_template')
-        candidate=copy.deepcopy(self.config);g=candidate['gateway']
+        g=copy.deepcopy(self.config['gateway']);candidate={'gateway':g}
         known=next((d for d in g['known_devices'] if d['device']==mac),None)
         if known is None:
             known={'device':mac};g['known_devices'].append(known)
@@ -458,6 +584,10 @@ class Gateway:
             key=request.get('id');command=next((c for c in self.config['gateway']['commands'] if c['id']==key),None)
             if command is None:raise Invalid('invalid_command_id')
             return dict(await self.execute_command(command,request.get('value')),ok=True)
+        if action == 'power' and not boolean(request.get('enabled')) and self.off_later():
+            self.overtaken += 1
+            return self.status()
+        overtaken = self.overtaken
         async with self.lock:
             if action == 'advertising_save':
                 key = self.advertising.save(request.get('profile'))
@@ -499,19 +629,12 @@ class Gateway:
             if action == 'save':
                 return await self.reconfigure(request.get('config'))
             if action == 'power':
-                enabled = boolean(request.get('enabled'))
-                if enabled:
+                if boolean(request.get('enabled')):
+                    if overtaken != self.overtaken:
+                        return self.status()   # the user's last word was "off"
                     return self.job(self.power_on())
-                if not enabled:
-                    await self.advertising.close()
-                    self.desired_on = self.wanted = False
-                    self.activation = 'off'
-                    await self.stop_scan_policy()
-                    await self.recovery.close()
-                    await self.serial.close()
-                    if self.proxy:await self.proxy.close()
-                    await self.forward.configure(dict(self.config['gateway'], enabled=False))
-                await self.bluez.power(enabled)
+                if not self.off_later():   # a start may have come first while this one waited for the lock
+                    await self.switch_off()
             elif action == 'visibility':
                 enabled = boolean(request.get('enabled'))
                 path = self.bluez.adapter_path()
@@ -554,12 +677,12 @@ class Gateway:
     async def power_on(self):
         self.wanted = True
         try:
-            await self.start_configured()
+            if await self.start_configured():
+                self.desired_on = True
         except Exception:
             if self.reset_task is None:   # a chip reset under way does it again
                 self.wanted = self.desired_on
             raise
-        self.desired_on = True
 
     async def client(self, reader, writer):
         try:
@@ -585,12 +708,15 @@ class Gateway:
                 pass
 
     async def initialize(self):
-        await self.bluez.start()
-        self.starting = False
-        # BlueZ keeps manual power across a gateway-only restart. At boot its
-        # AutoEnable=false policy leaves the radio off unless explicitly opted in.
-        self.desired_on = self.wanted = self.config['autostart'] or self.powered()
-        async with self.lock:   # a chip reset from here on waits for its turn
+        async with self.lock:   # requests wait until this is done, and so does a chip reset once BlueZ's state is known
+            await self.bluez.start()
+            self.starting = False
+            if not self.powered() and not self.config['adapter'] and self.board_powered():
+                self.on_board = True   # on beside a USB adapter that has the lower number
+                self.choose()
+            # BlueZ keeps manual power across a gateway-only restart. At boot its
+            # AutoEnable=false policy leaves the radio off unless explicitly opted in.
+            self.desired_on = self.wanted = self.config['autostart'] or self.powered()
             if Path(CHIP_RESET).exists():
                 Path(CHIP_RESET).unlink(missing_ok=True)
                 try:
@@ -602,11 +728,15 @@ class Gateway:
                     await self.start_configured()
                 except (Invalid, OSError, asyncio.TimeoutError):
                     self.error = 'bluetooth_activation_failed'
-            elif self.config['alias']:
-                try:
-                    await self.apply_alias()
-                except Invalid:
-                    self.error = 'bluetooth_alias_apply_failed'
+            else:
+                # A gateway that ended after switching off may have left the controller, and with it the chip's power.
+                await self.release()
+                self.choose()
+                if self.config['alias']:
+                    try:
+                        await self.apply_alias()
+                    except Invalid:
+                        self.error = 'bluetooth_alias_apply_failed'
 
     async def run(self):
         Path(SOCKET).parent.mkdir(mode=0o700, parents=True, exist_ok=True)

@@ -24,6 +24,7 @@ class H4:
             settings[4:6] = [speed, speed]
             settings[6][termios.VMIN], settings[6][termios.VTIME] = 0, 0
             termios.tcsetattr(self.fd, termios.TCSANOW, settings)
+            termios.tcflush(self.fd, termios.TCIOFLUSH)   # the chip may have been in use before, kept on by Wi-Fi
         except Exception:
             os.close(self.fd)
             raise

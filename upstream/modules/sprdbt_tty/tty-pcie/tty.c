@@ -161,14 +161,22 @@ int mtty_dma_buf_alloc(int chn, int size, int num)
 	if (ret != 0)
 		return -1;
 	for (i = 0, mbuf = head; i < num; i++) {
-		ret = mtty_dmalloc(dm_rx_t, &temp, size);
-		if (ret != 0)
-			return -1;
-		mbuf->buf = (unsigned char *)(temp.vir);
-        dm_rx_ptr[i] = mbuf->buf;
-		mbuf->phy = (unsigned long)(temp.phy);
-        dm_rx_phy[i] = mbuf->phy;
-		mbuf->len = temp.size;
+		/*
+		 * MU300: the buffer is kept for as long as the driver is loaded.
+		 * Closing the port does not stop the chip's channel, and a chip that
+		 * Wi-Fi keeps on would write a late packet into memory that is no
+		 * longer ours.
+		 */
+		if (!dm_rx_ptr[i]) {
+			ret = mtty_dmalloc(dm_rx_t, &temp, size);
+			if (ret != 0)
+				return -1;
+			dm_rx_ptr[i] = (unsigned char *)(temp.vir);
+			dm_rx_phy[i] = (unsigned long)(temp.phy);
+		}
+		mbuf->buf = dm_rx_ptr[i];
+		mbuf->phy = dm_rx_phy[i];
+		mbuf->len = size;
 		memset(mbuf->buf, 0x0, mbuf->len);
 		mbuf = mbuf->next;
 	}
@@ -181,7 +189,7 @@ int mtty_dma_buf_alloc(int chn, int size, int num)
 int mtty_dma_buf_free(int num) {
     int loop_count = 0;
     for (; loop_count < num; loop_count++) {
-        if(!dm_rx_t) {
+        if(!dm_rx_t || !dm_rx_ptr[loop_count]) {
             pr_err("%s: dm_rx_t or is dm_rx_ptr NULL \n", __func__);
         } else {
             dma_free_coherent(dm_rx_t, BT_RX_DMA_SIZE , (void *)dm_rx_ptr[loop_count], dm_rx_phy[loop_count]);
@@ -445,7 +453,6 @@ static int mtty_open(struct tty_struct *tty, struct file *filp)
 static void mtty_close(struct tty_struct *tty, struct file *filp)
 {
     struct mtty_device *mtty = NULL;
-    mtty_dma_buf_free(BT_RX_MAX_NUM);
     if (tty == NULL) {
         pr_err("mtty close input tty is NULL!\n");
         return;
@@ -780,6 +787,7 @@ static void  mtty_remove(struct platform_device *pdev)
     struct mtty_device *mtty = platform_get_drvdata(pdev);
     pr_err("mtty remove mod start\n");
     mtty_tty_driver_exit(mtty);
+    mtty_dma_buf_free(BT_RX_MAX_NUM);
     kfree(mtty->port0);
     kfree(mtty->port1);
     mtty_destroy_pdata(&mtty->pdata);

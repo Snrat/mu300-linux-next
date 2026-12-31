@@ -14,6 +14,7 @@ function E(tag, attrs, children) {
  node.children=children == null ? [] : Array.isArray(children) ? children : [children];
  node.classList={add:className=>{node.attrs.class=(node.attrs.class || '')+' '+className;}};
  node.value=node.attrs.value || (tag==='textarea' ? children || '' : '');
+ if(tag==='select')node.value=(node.children.find(o=>o.attrs.selected) || {attrs:{}}).attrs.value || '';
  node.focus=()=>{node.focused=true;};node.select=()=>{node.selected=true;};
  return node;
 }
@@ -37,7 +38,7 @@ const V=load('view/unisoc-bluetooth/settings.js',{view:baseclass,rpc:{declare:op
 }},ui:{},I,F,S,A,B,E,L,sessionStorage});
 function fresh(){
  const v=Object.assign({},V,{adapterIds:'hci0',adapter:E('select'),button:()=>'',seq:0,events:[],broadcast:B.create()});
- for(const key of ['info','forwardState','devices','pairing','jobs','feedback','eventLog'])v[key]=E('div');
+ for(const key of ['adapterHint','info','forwardState','devices','pairing','jobs','feedback','eventLog'])v[key]=E('div');
  return v;
 }
 const snapshot={power_state:'off',adapters:[{id:'hci0',Address:'02:11:22:33:44:55',Powered:false}],adapter:'hci0',devices:[],pairing:[],
@@ -55,6 +56,23 @@ async function main(){
    if(state!=='unavailable')assert.ok(!stateView.info.textContent.includes(I.t('none')));
    assert.notEqual(I.t(label),label);assert.notEqual(I.t(hint),hint);
   }
+  // with the board switched off its adapter is not there: it can be chosen all the same, beside another one, too
+  const away=fresh();away.adapter.value='hci0';away.status({...snapshot,adapters:[]});
+  const options=view=>view.adapter.children.map(o=>o.attrs.value);
+  assert.deepEqual([options(away),away.adapter.value],[['','hci0'],'hci0']);
+  away.status({...snapshot,adapters:[{id:'hci1',Address:'02:11:22:33:44:66'}]});
+  assert.deepEqual([options(away),away.adapter.value],[['','hci1','hci0'],'hci0']);
+  away.status(snapshot);assert.deepEqual(options(away),['','hci0']);
+  const automatic=fresh(),texts=view=>view.adapter.children.map(o=>o.textContent);
+  automatic.adapterIds=null;automatic.status({...snapshot,adapters:[],board:'hci0'});
+  assert.deepEqual([options(automatic),texts(automatic)[1]],[['','hci0'],'hci0 \u00b7 '+I.t('board_adapter')]);
+  automatic.status({...snapshot,adapters:[{id:'hci0',Address:'02:11:22:33:44:66'}],board:'hci1'});
+  assert.deepEqual([options(automatic),texts(automatic).slice(1)],[['','hci0','hci1'],['hci0 \u00b7 02:11:22:33:44:66','hci1 \u00b7 '+I.t('board_adapter')]]);
+  automatic.status({...snapshot,adapters:[...snapshot.adapters,{id:'hci1',Address:'02:11:22:33:44:66'}],board:'hci0'});
+  assert.equal(automatic.adapterHint.textContent,I.t('adapter_hint'));assert.notEqual(I.t('adapter_hint'),'adapter_hint');
+  assert.deepEqual(texts(automatic).slice(1),['hci0 \u00b7 '+I.t('board_adapter')+' \u00b7 02:11:22:33:44:55','hci1 \u00b7 02:11:22:33:44:66']);
+  automatic.status({...snapshot,board:'hci0'});assert.deepEqual(options(automatic),['','hci0']);assert.equal(automatic.adapterHint.textContent,'');
+  assert.notEqual(I.t('board_adapter'),'board_adapter');assert.notEqual(I.t('off_pending'),'off_pending');
   const enabledView=fresh();enabledView.status({...snapshot,power_state:'on',adapters:[{...snapshot.adapters[0],Powered:true}]});
   assert.ok(enabledView.info.textContent.includes(I.t('on')));
  }
@@ -125,6 +143,29 @@ async function main(){
  assert.match(v.feedback.textContent,/蓝牙尚未就绪/);
  assert.match(F.event({type:'job',data:{state:'done'}}),/已完成/);
  assert.match(F.event({type:'serial',data:{address:'02:11:22:33:44:55'}}),/收到串口数据/);
+ // "off" during a start: accepted, and done later, also when the start is not a job of this page
+ v=fresh();v.call=async()=>({...snapshot,power_state:'starting'});v.update=async()=>v.status({...snapshot,power_state:'starting'});
+ await v.action('power',{enabled:false});
+ assert.equal(v.feedback.textContent,I.t('off_pending'));
+ v.status({...snapshot,power_state:'starting',jobs:[{id:'11',state:'running'}]});assert.equal(v.feedback.textContent,I.t('off_pending'));
+ v.status(snapshot);assert.equal(v.feedback.textContent,'');
+ v.call=async()=>snapshot;v.update=async()=>v.status(snapshot);await v.action('power',{enabled:false});
+ assert.equal(v.feedback.textContent,I.t('completed'));v.status(snapshot);assert.equal(v.feedback.textContent,I.t('completed'));
+ // The start has ended and the switch-off is under way: the adapter is still on for a moment.
+ v=fresh();v.call=async()=>({...snapshot,power_state:'starting'});v.update=async()=>{};await v.action('power',{enabled:false});
+ v.status({...snapshot,power_state:'on',jobs:[{id:'12',state:'running'}]});assert.equal(v.feedback.textContent,I.t('off_pending'));
+ v.status({...snapshot,jobs:[{id:'12',state:'done'}]});assert.equal(v.feedback.textContent,'');
+ // A page opened while Bluetooth is off keeps the saved adapter, and follows the board to another number.
+ L.resource=x=>x;global.document={addEventListener(){},hidden:true,body:{}};global.MutationObserver=class{observe(){}};
+ const parts=[S.create,A.create];S.create=A.create=()=>({node:E('div'),update(){}});
+ const config={autostart:false,adapter:'hci0',alias:'',gateway:{enabled:false,transport:'le',devices:[],mqtt:{},http:{},subscriptions:[],serial:[]}};
+ v=fresh();v.adapterIds=undefined;v.render({...snapshot,adapters:[],board:'hci0',config});
+ assert.equal(v.adapter.value,'hci0');
+ [S.create,A.create]=parts;delete global.document;delete global.MutationObserver;
+ const usb={id:'hci0',Address:'02:11:22:33:44:66'},moved={...snapshot,adapters:[usb],board:'hci1',config:{...config,adapter:'hci1'}};
+ v.status(moved);assert.equal(v.adapter.value,'hci1');
+ v.adapter.value='hci0';v.status(moved);assert.equal(v.adapter.value,'hci0');   // chosen and not saved yet
+ v.status({...moved,config:{...config,adapter:'hci0'}});assert.equal(v.adapter.value,'hci0');
  // Basic settings do not serialize or validate unrelated unfinished gateway rows.
  v=fresh();v.autostart={querySelector:()=>({checked:false})};v.alias={value:'我的蓝牙'};
  v.status=()=>{};let saved;

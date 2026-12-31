@@ -2447,6 +2447,18 @@ wcn_power_off:
 	return -1;
 }
 
+/*
+ * MU300: how often the chip was switched off. Bluetooth can do that, and switch it on again, while Wi-Fi is off; Wi-Fi
+ * would then take the chip for the one that it had left its frames with.
+ */
+static atomic_t chip_power_offs = ATOMIC_INIT(0);
+
+unsigned int marlin_power_offs(void)
+{
+	return atomic_read(&chip_power_offs);
+}
+EXPORT_SYMBOL_GPL(marlin_power_offs);
+
 static int chip_power_off(enum wcn_sub_sys subsys)
 {
 	struct wcn_match_data *g_match_config = get_wcn_match_config();
@@ -2474,6 +2486,7 @@ static int chip_power_off(enum wcn_sub_sys subsys)
 	loopcheck_ready_clear();
 	if (g_match_config && !g_match_config->unisoc_wcn_pcie)
 		sdio_pub_int_poweron(false);
+	atomic_inc(&chip_power_offs);
 
 	return 0;
 }

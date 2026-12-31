@@ -196,7 +196,8 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_power_off_suspends_gateway_without_erasing_saved_config(self):
         g=self.gateway;g.config=validate({'gateway':{'enabled':True}});g.desired_on=True
-        g.bluez.power=AsyncMock();g.stop_scan_policy=AsyncMock();g.serial.close=AsyncMock()
+        g.bluez.objects={'/org/bluez/hci0':{'org.bluez.Adapter1':{'Powered':True}}};g.bluez.select('hci0')
+        g.bluez.power=AsyncMock();g.stop_scan_policy=AsyncMock();g.serial.close=AsyncMock();g.release=AsyncMock(return_value=True)
         await g.dispatch({'action':'power','enabled':False})
         g.bluez.power.assert_awaited_once_with(False);self.assertFalse(g.desired_on)
         self.assertTrue(g.config['gateway']['enabled']);self.assertFalse(g.recovery.enabled)

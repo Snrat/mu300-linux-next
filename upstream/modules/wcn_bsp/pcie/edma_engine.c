@@ -1582,6 +1582,13 @@ static void dscr_ring_deinit(int chn)
 	struct edma_info *edma = edma_info();
 
 	dscr_ring = &(edma->chn_sw[chn].dscr_ring);
+	/*
+	 * MU300: the pool goes with the chip's power. Bluetooth closes its
+	 * channels after a chip reset, and the descriptors are then no longer
+	 * ours to write to. edma_init() clears the rest.
+	 */
+	if (!mpool_buffer)
+		dscr_ring->mem = NULL;
 	dscr_ring->free = dscr_ring->size;
 	dscr_ring->head = dscr_ring->tail = dscr =
 					(struct desc *) dscr_ring->mem;

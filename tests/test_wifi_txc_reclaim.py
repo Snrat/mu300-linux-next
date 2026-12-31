@@ -314,7 +314,7 @@ struct qos_tx_t { atomic_t mode_list_num; };
 struct sprd_hif;
 struct sprd_hif_ops { int (*reset)(struct sprd_hif *); void (*free_msg_content)(struct sprd_msg *); void (*tx_release)(struct sprd_hif *); };
 struct platform_device { int dev; };
-struct sprd_hif { struct sprd_hif_ops *ops; void *priv, *tx_mgmt; struct platform_device *pdev; atomic_t power_cnt; int exit, cp_asserted, hw_type; };
+struct sprd_hif { struct sprd_hif_ops *ops; void *priv, *tx_mgmt; struct platform_device *pdev; atomic_t power_cnt; unsigned int power_offs; int exit, cp_asserted, hw_type; };
 struct sprd_priv { struct sprd_hif hif; };
 struct tx_mgmt { struct sprd_hif *hif; struct sprd_msg_list tx_list_qos_pool; struct sprd_xmit_msg_list xmit_msg_list; struct qos_tx_t *tx_list[SPRD_MODE_MAX]; };
 #define FRAMES 1024
@@ -339,11 +339,13 @@ static void sc2355_flush_mode_txlist(struct tx_mgmt *t, enum sprd_mode mode) { a
 static int sprdwcn_bus_get_status(void) { return bus; }
 static void usleep_range_state(int a, int b, int c) { sleeps++; }
 static int marlin_get_power(void) { return power; }
+static unsigned int power_offs;
+static unsigned int marlin_power_offs(void) { return power_offs; }
 static unsigned int get_max_fw_tx_dscr(void) { return FRAMES; }
 static unsigned int pcie_get_tx_buf_num(void) { return FRAMES; }
 static void sc2355_pcie_note_credit_limit(int remaining) {}
 static int bluetooth, off_calls;
-static int stop_marlin(int subsys) { assert(subsys==MARLIN_WIFI); off_calls++; if (!bluetooth) { power=0; bus=WCN_BUS_DOWN; } return 0; }
+static int stop_marlin(int subsys) { assert(subsys==MARLIN_WIFI); off_calls++; if (!bluetooth) { power=0; bus=WCN_BUS_DOWN; power_offs++; } return 0; }
 static int sprd_hif_post_init(struct sprd_hif *h) { return 0; }
 static void sprd_hif_post_deinit(struct sprd_hif *h) {}
 static int sprd_sync_version(struct sprd_hif *h) { return 0; }
@@ -420,7 +422,7 @@ static void again(void) {                 /* the TX thread's flush and a late re
     ops.tx_release(&priv.hif);
     assert(sprd_tx_free_txc_msg(&tx,0x2000,&start)<0);
 }
-static void off(void) { atomic_set(&priv.hif.power_cnt,0); power=0; bus=WCN_BUS_DOWN; }
+static void off(void) { atomic_set(&priv.hif.power_cnt,0); power=0; bus=WCN_BUS_DOWN; power_offs++; }
 int main(void) {
     struct sprd_hif *h=&priv.hif; unsigned long start=0;
     setup();
@@ -456,12 +458,19 @@ int main(void) {
     power=1; assert(!sprd_hif_power_on(h)); all_back(5);
     /* Bluetooth goes off at this moment: the power state is cleared already, the card is still there */
     atomic_set(&h->power_cnt,0); hand_over(2); expect_held=2; power=0; bus=WCN_BUS_UP;
-    assert(!sprd_hif_power_on(h) && held()==2); sprd_hif_power_off(h); all_back(2); expect_held=0; off_calls=1;
+    power_offs++; assert(!sprd_hif_power_on(h)); all_back(2); expect_held=0; sprd_hif_power_off(h); off_calls=1;
     atomic_set(&h->power_cnt,1); power=1; bus=WCN_BUS_UP;
     /* with Bluetooth on all the time they stay the chip's, and so they do when only the second interface goes */
     bluetooth=1; hand_over(4); sprd_hif_power_off(h); assert(off_calls==2 && power && held()==4); bluetooth=0;
     atomic_set(&h->power_cnt,2); sprd_hif_power_off(h); assert(off_calls==2 && held()==4);
     sprd_hif_power_off(h); assert(off_calls==3); all_back(4);
+    /* the same, and then Bluetooth is switched off, which takes the chip's power, and on again before Wi-Fi is */
+    assert(!sprd_hif_power_on(h)); bluetooth=1; hand_over(FRAMES); sprd_hif_power_off(h); bluetooth=0;
+    assert(power && held()==FRAMES && credit()==0); expect_held=FRAMES;
+    power_offs++; assert(!sprd_hif_power_on(h)); all_back(FRAMES); expect_held=0;
+    /* only once: frames of this power-on stay with the chip while a second interface comes and Bluetooth goes on */
+    hand_over(2); expect_held=2; atomic_set(&h->power_cnt,0); assert(!sprd_hif_power_on(h) && held()==2);
+    ops.tx_release(h); all_back(2);
 
     /* a bus without the op, and one whose TX side was never set up */
     ops.tx_release=NULL; hand_over(2); expect_held=2; off(); assert(!sprd_hif_power_on(h) && held()==2);

@@ -54,6 +54,7 @@ const char *wcn_get_chip_name(void);
 enum wcn_chip_id_type wcn_get_chip_type(void);
 void marlin_power_off(enum wcn_sub_sys subsys);
 int marlin_get_power(void);
+unsigned int marlin_power_offs(void);
 int marlin_set_wakeup(enum wcn_sub_sys subsys);
 int marlin_set_sleep(enum wcn_sub_sys subsys, bool enable);
 int marlin_reset_reg(void);

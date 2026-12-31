@@ -53,7 +53,7 @@ class Commands(unittest.TestCase):
                            re.search(r'typedef int \(\*msg_cb_fct\)[^;]*;', header).group(0), aic.struct(header, 'rwnx_cmd_mgr')])
         code = (aic.FIXTURES / 'aic_bsp.c').read_text()
         for mark, text in (('command types', types), ('sending', ''.join(aic.function(driver, n) for n in ('cmd_complete', 'cmd_mgr_queue', 'cmd_mgr_run_callback', 'cmd_mgr_msgind', 'rwnx_send_msg'))),
-                           ('power', aic.function(power, 'aicbsp_set_subsys'))):
+                           ('power', aic.function(power, 'aicbsp_set_subsys')), ('the rfkill of Bluetooth', aic.function(aic.read('aic_bt_rfkill.c'), 'aic_bt_block'))):
             code = code.replace(f'/* PRODUCTION: {mark} */', text)
         with tempfile.TemporaryDirectory(prefix='aic-bsp-') as folder:
             self.assertEqual(aic.run(aic.build(folder, 'bsp', code)), '')

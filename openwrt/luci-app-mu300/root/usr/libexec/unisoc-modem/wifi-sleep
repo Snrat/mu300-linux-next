@@ -111,7 +111,7 @@ function capacity() {
     return null;
 }
 function setting(path) {try {return json(fs.readfile(ROOT+path) || 'null');} catch(e) {return null;}}
-// hci0 stays when Bluetooth is switched off: only the Bluetooth service knows. One that does not answer may be at work.
+// hci0 can be there with Bluetooth switched off: only the service knows. One that does not answer may be at work.
 function bluetooth_on() {
     if (!fs.glob(ROOT+'/sys/class/bluetooth/hci*')?.[0]) return false;
     let service=socket.connect({path:ROOT+'/run/unisoc-bluetooth/control.sock'},null,null,1000), text='';

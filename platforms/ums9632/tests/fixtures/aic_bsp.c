@@ -30,6 +30,8 @@ static const char *aicbsp_subsys_name(int s) { return s ? "wifi" : "bt"; } stati
 #define mdelay(n) do { } while (0)
 static void do_bsp_sdio_recovery(void) { bus.state = BUS_UP_ST; } static int aicbsp_driver_fw_init(struct aic_sdio_dev *s) { (void)s; for (int i = 0; i < 3; i++) if (load()) return -1; return 0; }
 /* PRODUCTION: power */
+static struct mutex bt_lock; static bool bt_enabled;
+/* PRODUCTION: the rfkill of Bluetooth */
 static void none_left(void) { IS(sdio.cmd_mgr.queue_sz, 0, "commands in the queue"); IS(list_empty(&sdio.cmd_mgr.cmds), 1, "nor on its list"); IS(live, 0, "memory left over"); IS(aicbsp_power_lock.held, 0, "the lock"); }
 int main(void)
 {
@@ -39,5 +41,15 @@ int main(void)
 		sent = events = 0; ends_with = way ? 0 : -512; IS(aicbsp_set_subsys(AIC_WIFI, AIC_PWR_ON), -1, way ? "no answer" : "killed: a part of the firmware is missing"); IS(sent, 1, "no more of it"); IS(events, way, "said of a silent chip only"); IS(fw_wifi_power_on, 0, "not marked as on"); IS(power, 0, "no power"); IS(bus.state, BUS_HOLD_ST, "and the bus thread leaves it alone"); none_left();
 		ends_with = 1; IS(aicbsp_set_subsys(AIC_WIFI, AIC_PWR_ON), 1, "the next try"); none_left(); aicbsp_set_subsys(AIC_WIFI, AIC_PWR_OFF);
 	}
+	/* Bluetooth has the same chip: whoever goes last takes the power, and the next one loads everything again */
+	for (int bt_first = 0; bt_first < 2; bt_first++) {
+		sent = 0; IS(bt_first ? aic_bt_block(NULL, false) : aicbsp_set_subsys(AIC_WIFI, AIC_PWR_ON) - 1, 0, "the first one"); IS(sent, 3, "all of the firmware"); IS(bus.state, BUS_HOLD_ST, "handed over");
+		IS(bt_first ? aicbsp_set_subsys(AIC_WIFI, AIC_PWR_ON) - 1 : aic_bt_block(NULL, false), 0, "the second one"); IS(sent, 3, "finds it running");
+		IS(bt_first ? aic_bt_block(NULL, true) : aicbsp_set_subsys(AIC_WIFI, AIC_PWR_OFF) - 1, 0, "one goes"); IS(power, 1, "and the other keeps the chip");
+		IS(bt_first ? aicbsp_set_subsys(AIC_WIFI, AIC_PWR_OFF) : aic_bt_block(NULL, true), 0, "the last one"); IS(power, 0, "takes the power"); IS(fw_bt_power_on + fw_wifi_power_on, 0, "nobody is on");
+		IS(aic_bt_block(NULL, true), 0, "blocked again"); IS(power, 0, "nothing happens"); none_left();
+	}
+	/* a silent chip: Bluetooth is told, stays off, and can try again */
+	ends_with = 0; IS(aic_bt_block(NULL, false), -EIO, "no answer"); IS(bt_enabled, 0, "not on"); IS(power, 0, "no power"); ends_with = 1; IS(aic_bt_block(NULL, false), 0, "the next try"); IS(aic_bt_block(NULL, true), 0, "off"); IS(power, 0, "for good"); none_left();
 	return 0;
 }
