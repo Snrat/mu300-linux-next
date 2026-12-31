@@ -177,6 +177,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [@6jjvv6c56r-droid](https://github.com/6jjvv6c56r-droid) | dikeckaan/mu300-linux#576（sipa_eth 卸载重载）和 #577（5G 上行补尾，附 U30 Air 上的定位实测），`2ec5ad9a` 改写采用，以 Co-authored-by 署名 |
 | [@yukko233](https://github.com/yukko233) | 报告 dikeckaan/mu300-linux#581（中国移动 5G 的 TLS 1.3 `bad_record_mac`）并实测 #577 的补尾规则；`2ec5ad9a` 以 Co-authored-by 署名 |
 | [@softsoftsoftsoft](https://github.com/softsoftsoftsoft) | 报告 dikeckaan/mu300-linux#595（采集锁的 pid 为空时面板一直显示“忙”），附复现和“空 pid 只在锁目录几秒内算获取窗口”的修法；修复按这个思路改写，用在 mu300-modemd 和 cell 的采集锁与通道池上，以 Co-authored-by 署名 |
+| [@kzaoaai](https://github.com/kzaoaai) | 在 dikeckaan/mu300-linux#608 报告 `wifi-client` 的四个问题，附 U30 Air 实测和自己的修法；其中“扫描停住”和“断线事件丢失”两个本仓库也有，`68c0a7d00` 用别的办法修复，以 Co-authored-by 署名 |
 | Eliott PXL（没有 GitHub 账号） | DeeJayMX/mu300-linux `330b4f9d` 的作者：LTE 时间提前量，经 dikeckaan/mu300-linux#547 移植，`dc1fcd0e` 以 Co-authored-by 署名 |
 | [@Xiaol1n173](https://github.com/Xiaol1n173) | 问题报告，提交 `0c63d0a4` 中致谢 |
 | [@eamonxg](https://github.com/eamonxg) | OpenWrt 面板相关工作，提交 `d2aea7dc` 中致谢 |
