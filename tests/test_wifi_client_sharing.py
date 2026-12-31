@@ -156,9 +156,9 @@ exit 0
 """
 LEASE = 'interface=wlan0 ip=198.51.100.61 mask=24 router=198.51.100.1 dns=198.51.100.1'
 # the radio, as wifi-client sees it: a supplicant that joins at once, a DHCP server that answers with this lease (and a
-# udhcpc that stays to renew it: USR1 asks again, USR2 gives it up), and wpa_cli -a handing on the link events. The udhcpc
-# that stays has udhcpc's own arguments, as busybox's keeps them when it goes to the background: wifi-client ends only
-# the process whose command line names its pid file (a stand-in started as "udhcpc PIDFILE SCRIPT" outlived every leaving)
+# udhcpc that stays to renew it: USR1 asks again, USR2 gives it up), and wpa_cli -a handing on the link events. The two
+# that stay have the real ones' arguments, which those keep when they go to the background: wifi-client ends only the
+# process whose command line names its pid file (a stand-in started as "udhcpc PIDFILE SCRIPT" outlived every leaving)
 STUBS = {
     'iw': """case "$*" in
   *" info") printf '\\ttype managed\\n' ;;
@@ -168,11 +168,12 @@ esac""",
     'wpa_cli': """case "$3" in
   status) [ -e /tmp/wcs/supplicant ] || exit 1; printf 'wpa_state=COMPLETED\\nssid=TestNet\\n' ;;
   terminate) [ -e /tmp/wcs/supplicant ] || exit 1; rm /tmp/wcs/supplicant ;;
-  -a) sh -c 'echo $$ > "$2"
+  -a) sh -c 'for a; do case $o in -a) s=$a ;; -P) p=$a ;; esac; o=$a; done
+             echo $$ > "$p"
              while :; do
-                 if [ -e /tmp/wcs/event ]; then e=$(cat /tmp/wcs/event); rm -f /tmp/wcs/event; "$1" wlan0 "$e"; fi
+                 if [ -e /tmp/wcs/event ]; then e=$(cat /tmp/wcs/event); rm -f /tmp/wcs/event; "$s" wlan0 "$e"; fi
                  sleep 1
-             done' wpa_cli "$4" "$7" </dev/null >/dev/null 2>&1 & ;;
+             done' wpa_cli "$@" </dev/null >/dev/null 2>&1 & ;;
 esac""",
     'udhcpc': f"""for a; do case $o in -s) s=$a ;; esac; o=$a; done
 env {LEASE} "$s" bound

@@ -528,6 +528,9 @@ config_get() {
         gateway = self.tmp / 'control.sock'
         script = script.replace('/run/unisoc-bluetooth/control.sock', str(gateway))
         self.stub('ubus', 'echo "ubus $*" >> "$STUBLOG/wifi"')
+        # a radio that is wifi-client's station is its own to reopen: "wifi down" would delete the interface
+        script = script.replace('/opt/mu300/bin/wifi-client', str(self.stubs / 'wifi-client'))
+        self.stub('wifi-client', '[ "$*" = reopen ] || exit 90; exit "${STATION:-1}"')
         told = "ubus -t 10 call unisoc-bluetooth chip_reset {}"
         for shell in self.each_shell():
             with socket.socket(socket.AF_UNIX) as server:
@@ -536,6 +539,9 @@ config_get() {
                     (self.tmp / 'wifi').unlink(missing_ok=True)
                     self.assertEqual(self.sh(shell, script, DISABLED=disabled).returncode, 0)
                     self.assertEqual((self.tmp / 'wifi').read_text().splitlines(), wifi + [told])
+                (self.tmp / 'wifi').unlink()
+                self.assertEqual(self.sh(shell, script, STATION='0').returncode, 0)
+                self.assertEqual((self.tmp / 'wifi').read_text().splitlines(), [told])
             gateway.unlink()
             for binding in ('phy', 'path', 'unbound'):
                 for disabled in ('0', '1'):

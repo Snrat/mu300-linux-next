@@ -39,7 +39,8 @@ wcn_radio() {
         return 0
     done
 }
-config_foreach wcn_radio wifi-device
+# A radio that is wifi-client's station has no access point to bring back, and "wifi down" would delete its interface.
+/opt/mu300/bin/wifi-client reopen || config_foreach wcn_radio wifi-device
 
 # Bluetooth is in the same chip. Its gateway knows whether a controller is attached and whether it was on, and
 # attaches it anew; without that it answers nothing until the next boot, and cannot even be switched off.

@@ -65,6 +65,8 @@ UCI = LOG + """case "$*" in
   "-q get wireless.@wifi-iface[0].device") echo radio0 ;;
   "-q get wireless.@wifi-iface[0].disabled") cat "$STUBLOG/ap-disabled" 2>/dev/null || exit 1 ;;
   "-q set wireless.@wifi-iface[0].disabled="*) echo "${3#*=}" > "$STUBLOG/ap-disabled" ;;
+  "-q get wireless.@wifi-iface[1].device") [ -e "$STUBLOG/second-ap" ] && echo radio0 || exit 1 ;;
+  "-q get wireless.radio0.disabled") cat "$STUBLOG/radio-disabled" 2>/dev/null || exit 1 ;;
   "-q get "*) exit 1 ;;
 esac"""
 REGISTER = 'share register wifi-client wlan0 --start-firewall'
@@ -509,13 +511,14 @@ class OpenWrtWifiClient(ShellTest):
                   '  "-4 addr add "*" dev wlan0") echo "$4" > "$STUBLOG/addr" ;;\n'
                   '  "-4 addr flush dev wlan0") rm -f "$STUBLOG/addr" ;;\n'
                   '  "-4 -br addr show wlan0") [ ! -e "$STUBLOG/addr" ] || echo "wlan0 UP $(cat "$STUBLOG/addr")" ;;\n'
+                  '  "link show dev wlan0") cat "$STUBLOG/link" 2>/dev/null ;;\n'
                   '  "-4 -o addr show dev br-lan") [ ! -e "$STUBLOG/br-lan" ] || cat "$STUBLOG/br-lan" ;;\nesac')
         self.stub('uci', UCI)
 
     def fresh(self, openwrt=True, firewall=True):
         for name in ('events', 'locks', 'used', 'supplicant', 'never', 'noresolv', 'dnsmasq-up', 'addr', 'assoc', 'shared',
                      'fw4-up', 'fw-disabled', 'share-refuse', 'share-nonets', 'share-stuck', 'ap-disabled', 'lan-ipaddr',
-                     'lan-netmask', 'br-lan', 'routes', 'leave-job'):
+                     'lan-netmask', 'br-lan', 'routes', 'leave-job', 'second-ap', 'radio-disabled', 'link'):
             (self.tmp / name).unlink(missing_ok=True)
         # the firewall is up, as it is for any join but the one at boot
         if firewall:
@@ -558,6 +561,8 @@ class OpenWrtWifiClient(ShellTest):
                 self.assertEqual(r.returncode, 0, r.stderr)
                 used = (self.tmp / 'used').read_text()
                 self.assertIn('ctrl_interface=/var/run/wpa_supplicant\n', used)
+                # (the SC2355's scheduled scan ends after one result: the supplicant scans by itself)
+                self.assertIn('\ndisable_scan_offload=1\nnetwork={\n', used)
                 self.assertIn(f'\tssid={ssid.encode().hex()}\n', used)
                 self.assertIn(f'\tpsk="{password}"\n', used)
                 self.assertFalse([e for e in self.events() if e.startswith('wpa_passphrase')])
@@ -1078,13 +1083,14 @@ class OpenWrtWifiClient(ShellTest):
                     self.assertFalse((self.tmp / 'addr').exists(), 'the lost lease taken off after the lock')
 
     def test_leaving_leaves_another_process_of_a_stale_pid_alone(self):
-        # (wifi-client-core#1) only the process the pid file names while it is still a udhcpc of that pid file: a pid a
-        # crash left behind may be another process's by now
+        # (wifi-client-core#1) only the process a pid file names while it is still the udhcpc, or the wpa_cli, of that pid
+        # file: a pid a crash left behind may be another process's by now
         for shell in self.each_shell():
             self.fresh()
             self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
             with subprocess.Popen(['sleep', '30']) as other:
                 self.lease_pid.write_text(f'{other.pid}\n')
+                (self.root / 'run/mu300-wifi-client.events.pid').write_text(f'{other.pid}\n')
                 self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
                 self.assertIsNone(other.poll(), 'another process killed')
                 other.kill()
@@ -1167,6 +1173,7 @@ class OpenWrtWifiClient(ShellTest):
                     except ProcessLookupError:
                         pass
 
+    @requires('/proc/self')
     def test_the_link_events(self):
         # wpa_cli -a, started once joined: a lost link takes the address (so mobile data carries the traffic), has
         # udhcpc give the lease up (USR2) and the daemon drop wlan0's IPv6; the link back has udhcpc ask again (USR1) and
@@ -1177,7 +1184,7 @@ class OpenWrtWifiClient(ShellTest):
             self.fresh()
             (self.tmp / 'dnsmasq-up').touch()
             self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
-            self.assertBefore(self.events(), 'ip -4 addr add 10.20.30.61/24',
+            self.assertBefore(self.events(), 'ip -4 addr add 10.20.30.61/24', 'wpa_cli -i wlan0 scan_interval 20',
                               f'wpa_cli -i wlan0 -a {self.wifi} -B -P {events_pid}')
             for event, sig, told in (('DISCONNECTED', signal.SIGUSR2, 'lost'), ('CONNECTED', signal.SIGUSR1, 'link')):
                 (self.tmp / 'addr').write_text('10.20.30.61/24\n')
@@ -1204,12 +1211,53 @@ class OpenWrtWifiClient(ShellTest):
                 self.assertTrue((self.tmp / 'shared').exists(), 'the rules stay')
             # (no pid of a process that has gone, for the disconnect to signal)
             self.lease_pid.unlink()
-            # disconnect stops the watcher first
-            with subprocess.Popen(['sleep', '30']) as watcher:
+            # disconnect stops the watcher, at once (on SIGTERM wpa_cli may take 10 s, see the next test)
+            with subprocess.Popen(['sh', '-c', 'while :; do /bin/sleep 1; done', 'wpa_cli', '-i', 'wlan0', '-P',
+                                   str(events_pid)]) as watcher:
                 events_pid.write_text(f'{watcher.pid}\n')
                 self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
-                self.assertEqual(watcher.wait(10), -signal.SIGTERM)
+                try:
+                    self.assertEqual(watcher.wait(10), -signal.SIGKILL)
+                finally:
+                    watcher.kill()
             self.assertFalse(events_pid.exists())
+
+    @requires('/proc/self')
+    def test_an_old_watcher_does_not_take_the_next_joins_pid_file(self):
+        # wpa_cli told to go by SIGTERM waits up to 10 s for a busy supplicant to answer its leave and deletes its pid
+        # file then (measured with the image's own wpa_cli, 2026-12-31): the file was the next join's by that time, and
+        # event() ignores every link event without it. The stand-in ends like that, once another pid is in the file.
+        events_pid = self.root / 'run/mu300-wifi-client.events.pid'
+        watcher = self.tmp / 'watcher'
+        watcher.write_text('trap \'while [ "$(cat "$2" 2>/dev/null || echo $$)" = $$ ]; do /bin/sleep 0.05; done; rm -f "$2"; exit\' TERM\n'
+                           'while :; do /bin/sleep 0.1; done\n')
+        self.stub('wpa_cli', (self.stubs / 'wpa_cli').read_text() + f"""
+[ "$3" != -a ] || {{ sh "{watcher}" -P "$7" </dev/null >/dev/null 2>&1 & echo $! > "$7"; }}""")
+        for shell in self.each_shell():
+            self.fresh()
+            watchers = []
+            try:
+                for _ in range(2):
+                    self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+                    watchers.append(int(events_pid.read_text()))
+                self.assertNotEqual(*watchers)
+                end = time.monotonic() + 10
+                while alive(watchers[0]) and time.monotonic() < end:
+                    time.sleep(0.05)
+                self.assertFalse(alive(watchers[0]), 'the old watcher is still there')
+                self.assertTrue(events_pid.exists(), "the new watcher's pid file was deleted")
+                self.assertEqual(int(events_pid.read_text()), watchers[1])
+                self.assertEqual(self.script(shell, self.wifi, 'disconnect').returncode, 0)
+                end = time.monotonic() + 10
+                while alive(watchers[1]) and time.monotonic() < end:
+                    time.sleep(0.05)
+                self.assertFalse(alive(watchers[1]), 'disconnect left the watcher running')
+            finally:
+                for pid in watchers:
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
 
     def test_a_network_on_the_lans_addresses_is_not_joined(self):
         # the lease is 10.20.30.61/24
@@ -1314,7 +1362,82 @@ class OpenWrtWifiClient(ShellTest):
             self.assertEqual(owns(), 0, 'a joined network')
             self.active.unlink()
             self.assertEqual(owns(), 1)
+            # (U30 Air, 2026-12-31) the hotspot switched off by the user, and the same boot deleted wlan0: "wifi-client
+            # connect" then found no interface and did not even save the network
+            (self.tmp / 'ap-disabled').write_text('1\n')
+            self.assertEqual(owns(), 0, 'the hotspot is off, nothing else is configured')
+            (self.tmp / 'second-ap').touch()
+            self.assertEqual(owns(), 1, "another access point of the user's waits for the reconcile")
+            (self.tmp / 'radio-disabled').write_text('1\n')
+            self.assertEqual(owns(), 0, 'the radio is off')
             self.assertFalse(self.changes(), 'a question only')
+
+    def test_a_network_is_saved_when_the_hotspots_going_took_the_interface(self):
+        # the hotspot switched off while the system runs: netifd deletes wlan0, and only the next start makes it again
+        (self.root / 'sys/class/ieee80211/phy0').mkdir(parents=True)
+        for shell in self.each_shell():
+            self.fresh()
+            shutil.rmtree(self.root / 'sys/class/net/wlan0')
+            try:
+                r = self.connect(shell, 'Home', 'password1')
+                self.assertEqual(r.returncode, 3, r.stderr)
+                self.assertIn('SSID=Home\nPSK=password1\nENABLE=1\n', self.conf.read_text())
+                self.assertIn('after a reboot', r.stderr)
+                self.assertNotIn('access point right now', r.stderr)
+                self.assertFalse([e for e in self.events() if e.startswith(('wpa_supplicant', 'share register', 'uci -q set'))])
+                r = self.script(shell, self.wifi, 'scan')
+                self.assertNotEqual(r.returncode, 0)
+                self.assertNotIn('saved', r.stderr)
+                self.assertEqual(self.script(shell, self.wifi, 'forget').returncode, 0)
+                self.assertFalse(self.conf.exists())
+                # no radio at all: as before
+                (self.root / 'sys/class/ieee80211/phy0').rmdir()
+                r = self.connect(shell, 'Home', 'password1')
+                self.assertEqual(r.returncode, 1)
+                self.assertIn('does not exist', r.stderr)
+                self.assertFalse(self.conf.exists())
+            finally:
+                (self.root / 'sys/class/net/wlan0').mkdir(exist_ok=True)
+                (self.root / 'sys/class/ieee80211/phy0').mkdir(exist_ok=True)
+
+    def test_a_station_is_opened_anew_after_a_chip_reset(self):
+        # wcn-reopen's question and, for a station, its work: the interface down and up (which powers the chip on), and
+        # a joined network joined again. The hotspot's radio is not touched here.
+        link = '9: wlan0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc mq state UP mode DEFAULT\n'
+        anew = ['ip link set wlan0 down', 'ip link set wlan0 up']
+        for shell in self.each_shell():
+            reopen = lambda: self.script(shell, self.wifi, 'reopen')
+            self.fresh()
+            (self.tmp / 'link').write_text(link)
+            self.assertEqual(reopen().returncode, 1, "the hotspot's")
+            self.assertFalse(self.changes())
+            # scan mode, or the hotspot switched off: no network to join
+            (self.tmp / 'ap-disabled').write_text('1\n')
+            self.assertEqual(reopen().returncode, 0)
+            self.assertEqual([e for e in self.events() if e.startswith(('ip link set', 'wpa_supplicant'))], anew)
+            self.assertFalse(self.flag.exists(), 'a hotspot that was off is not owed')
+            # an interface that is not open has no power to get back
+            (self.tmp / 'link').write_text('9: wlan0: <BROADCAST,MULTICAST> mtu 1500 qdisc noop state DOWN\n')
+            done = len(self.events())
+            self.assertEqual(reopen().returncode, 0)
+            self.assertFalse([e for e in self.events()[done:] if e.startswith('ip link set')])
+            # joined: the old session goes and the saved network is joined again
+            self.fresh()
+            (self.tmp / 'link').write_text(link)
+            self.assertEqual(self.connect(shell, 'Home', 'password1').returncode, 0)
+            done = len(self.events())
+            self.assertEqual(reopen().returncode, 0)
+            self.assertBefore(self.events()[done:], *anew, 'share stop wifi-client', 'wpa_cli -i wlan0 terminate',
+                              'wpa_supplicant -B -i wlan0', 'udhcpc -i wlan0')
+            self.assertTrue(self.active.exists())
+            self.assertTrue(self.flag.exists(), 'the hotspot is still owed')
+            # one that cannot be joined any more gives the hotspot back, as at boot
+            (self.tmp / 'never').touch()
+            self.assertEqual(reopen().returncode, 0)
+            self.assertFalse(self.active.exists())
+            self.assertFalse(self.flag.exists())
+            self.assertEqual((self.tmp / 'ap-disabled').read_text(), '0\n')
+            self.assertIn('SSID=Home', self.conf.read_text())
 
     def test_scan_mode_keeps_the_hotspot_off_at_boot(self):
         for shell in self.each_shell():

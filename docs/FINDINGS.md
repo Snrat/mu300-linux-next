@@ -693,9 +693,25 @@ deleted the new udhcpc's pid file - the new session's leases were ignored, its l
 `disconnect` left it running (the fourth review; measured with busybox 1.37's udhcpc). Only the process of the pid file
 that still is that udhcpc (`/proc/PID/cmdline`) is killed; the packet test checks that each join leaves one udhcpc and
 `disconnect` none, its stand-in started with udhcpc's own arguments (the fifth review: one started as `udhcpc PIDFILE
-SCRIPT`, which that check does not recognise, outlived every leaving unnoticed). `wpa_cli -a` should not have the same
-problem (code reading, not run: no image here has `wpa_cli`): hostap's eloop arms a two-second SIGALRM at SIGTERM and
-exits from it without deleting its pid file while the script still waits, and a join takes longer than that.
+SCRIPT`, which that check does not recognise, outlived every leaving unnoticed). `wpa_cli -a` does the same in another
+case: told to go by SIGTERM it first takes leave of the supplicant (`DETACH`), waits up to 10 s for a busy one to answer,
+and then deletes its pid file, which is the next join's by that time - from there on `event()` ignored every lost and
+regained link. Reported by kzaoaai in dikeckaan/mu300-linux#608 and measured with the image's own `wpa_cli` on 2026-12-31
+(while its script waits for the lock it does end at once, as read from the code before). It goes with SIGKILL too now,
+and by the same check of `/proc/PID/cmdline`.
+
+A network that came back could stay unjoined for good (same report): after three scans without it wpa_supplicant leaves the
+search to the driver's scheduled scan. Measured on a U30 Air (6.18.71, 2026-12-31) with a network in range that could not
+be used: the SC2355's firmware reports it once, `sprd_report_sched_scan_done()` passes that on and drops the request
+without `cfg80211_sched_scan_stopped()`, and wpa_supplicant, which takes the scan for still running, stays in SCANNING
+with not one scan in the 74 s that followed. `disable_scan_offload=1` in the configuration keeps it scanning by itself,
+every 5 s during the join and every 20 s after it (`wpa_cli scan_interval`): five scans in the same time.
+
+With the hotspot switched off, a start deleted `wlan0`: netifd's radio is "failed" then (it tried before the driver made
+phy0), and `mu300-hw` answered with `wifi down`, as it once did in scan mode. `wifi-client` found no interface and did not
+even save the network. `owns-radio` now also says yes when nothing is configured on the radio (measured on a U30 Air: the
+interface stays, the chip is powered off while nobody uses it, a scan lists the networks). A chip reset is the station's
+own to undo for the same reason: `wcn-reopen` asks `wifi-client reopen` before it takes a radio down and up.
 
 The Wi-Fi wins over mobile data (metric 50 against 100, below; IPv6 below), and the device falls back to mobile data
 when the Wi-Fi's route goes: at `disconnect`; when the link is lost, from the supplicant's events (`wpa_cli -a`: the
