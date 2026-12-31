@@ -4,6 +4,7 @@ No fault injection on a device, no real wireless changes.
 """
 import shutil
 import re
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -522,7 +523,20 @@ config_get() {
 '''
         script = script.replace('. /lib/functions.sh', fixture).replace('/sys/class/ieee80211', str(root))
         script = script.replace('/run/mu300-wcn-reopen.lock', str(self.tmp / 'lock'))
+        # Bluetooth, in the same chip: its gateway (when it runs) is told once Wi-Fi has been reopened, and also when
+        # there is no Wi-Fi to reopen
+        gateway = self.tmp / 'control.sock'
+        script = script.replace('/run/unisoc-bluetooth/control.sock', str(gateway))
+        self.stub('ubus', 'echo "ubus $*" >> "$STUBLOG/wifi"')
+        told = "ubus -t 10 call unisoc-bluetooth chip_reset {}"
         for shell in self.each_shell():
+            with socket.socket(socket.AF_UNIX) as server:
+                server.bind(str(gateway))
+                for disabled, wifi in (('0', ['down radio0', 'up radio0']), ('1', [])):
+                    (self.tmp / 'wifi').unlink(missing_ok=True)
+                    self.assertEqual(self.sh(shell, script, DISABLED=disabled).returncode, 0)
+                    self.assertEqual((self.tmp / 'wifi').read_text().splitlines(), wifi + [told])
+            gateway.unlink()
             for binding in ('phy', 'path', 'unbound'):
                 for disabled in ('0', '1'):
                     (self.tmp / 'wifi').unlink(missing_ok=True)

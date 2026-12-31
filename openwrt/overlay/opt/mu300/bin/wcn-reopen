@@ -1,6 +1,6 @@
 #!/bin/sh
 # One recovery owner even when multiple firmware-reset notifications arrive.
-# No boot service, polling loop, artificial delay, or persistent configuration writes.
+# No boot service, polling loop, artificial delay, or persistent configuration writes. Wi-Fi first, then Bluetooth.
 lock=/run/mu300-wcn-reopen.lock
 mkdir "$lock" 2>/dev/null || exit 0
 trap 'rmdir "$lock" 2>/dev/null' EXIT
@@ -40,3 +40,8 @@ wcn_radio() {
     done
 }
 config_foreach wcn_radio wifi-device
+
+# Bluetooth is in the same chip. Its gateway knows whether a controller is attached and whether it was on, and
+# attaches it anew; without that it answers nothing until the next boot, and cannot even be switched off.
+[ ! -S /run/unisoc-bluetooth/control.sock ] || ubus -t 10 call unisoc-bluetooth chip_reset '{}' >/dev/null ||
+    logger -t mu300-wcn "Bluetooth was not told of the WCN reset"

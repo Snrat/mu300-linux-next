@@ -47,6 +47,8 @@ class Gateway:
         self.proxy=None
         self.decoder=Decoder(self.catalog.decoded,self.emit)
         self.starting = True
+        self.reset_pending = False
+        self.reset_task = None
         self.desired_on = self.config['autostart']
         self.activation = 'starting' if self.desired_on else 'off'
         self.advertising = Advertising(self.bluez, Path(config_path).parent/'advertisements.json', self.emit)
@@ -100,15 +102,7 @@ class Gateway:
             self.bluez.select(self.config['adapter'])
             return
         # This helper has an explicit platform profile; it never probes and falls back to MU300.
-        process = await asyncio.create_subprocess_exec('/etc/init.d/unisoc-bt-transport', 'start',
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
-        try:
-            code = await asyncio.wait_for(process.wait(), 60)
-        except asyncio.TimeoutError:
-            os.killpg(process.pid, signal.SIGKILL)
-            await process.wait()
-            raise Invalid('bluetooth_transport_start_timed_out')
-        if code:
+        if await self.transport_service('start'):
             raise Invalid('bluetooth_transport_start_failed')
         # HCI creation is asynchronous. Only wait while fulfilling this explicit power request.
         if not self.bluez.snapshot()['adapters']:
@@ -122,6 +116,69 @@ class Gateway:
                     break
                 pending = self.changed
         self.bluez.select(self.config['adapter'])
+
+    async def transport_service(self, action):
+        process = await asyncio.create_subprocess_exec('/etc/init.d/unisoc-bt-transport', action,
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, start_new_session=True)
+        try:
+            return await asyncio.wait_for(process.wait(), 60)
+        except asyncio.TimeoutError:
+            os.killpg(process.pid, signal.SIGKILL)
+            await process.wait()
+            raise Invalid('bluetooth_transport_%s_timed_out' % action)
+
+    def attached(self):
+        """The adapters that hang on a tty, which is where the board's transport attaches its controller."""
+        return {a['id'] for a in self.bluez.snapshot()['adapters'] if '/tty/' in os.path.realpath('/sys/class/bluetooth/'+a['id'])}
+
+    async def detach(self):
+        if await self.transport_service('running'):
+            return
+        gone = self.attached()
+        if await self.transport_service('stop'):
+            raise Invalid('bluetooth_transport_stop_failed')
+        # procd ends btattach after its stop has returned; BlueZ says when the controller has gone.
+        async def removed():
+            while gone & {a['id'] for a in self.bluez.snapshot()['adapters']}:
+                await self.bluez.state_changed.wait()
+        try:
+            await asyncio.wait_for(removed(), 10)
+        except asyncio.TimeoutError:
+            raise Invalid('bluetooth_transport_stop_timed_out')
+
+    def chip_reset(self):
+        """The combo chip was power-cycled (wcn-reopen, after Wi-Fi). Not under the lock and not as a job: whoever has
+        those may be waiting for the controller that has gone."""
+        self.reset_pending = True
+        if self.reset_task is None:
+            self.reset_task = asyncio.create_task(self.after_chip_reset())
+
+    async def after_chip_reset(self):
+        # The controller lost its setup with the power and answers nothing, while BlueZ goes on showing it as it was: it
+        # could be switched neither off nor on. Attach it anew, which sets it up again; one that was on comes back on.
+        try:
+            while self.reset_pending:
+                self.reset_pending = False
+                starting = self.activation == 'starting'
+                broadcasts = [key for key, session in self.advertising.active.items()
+                              if session['state'] == 'active' and not session['object'].record['timeout']]
+                await self.detach()
+                async with self.lock:
+                    while any(j['state'] == 'running' for j in self.jobs.values()):
+                        await self.changed.wait()
+                    # A power-on that was under way may have attached the chip as it lost its power.
+                    await self.detach()
+                    if not self.desired_on and not (starting and self.activation != 'off'):
+                        continue
+                    await self.start_configured()
+                    self.desired_on = True
+                    for key in broadcasts:
+                        await self.advertising.start(key)
+        except (Invalid, OSError, asyncio.TimeoutError):
+            self.error = 'bluetooth_activation_failed'
+            self.emit('status', {'error': self.error})
+        finally:
+            self.reset_task = None
 
     async def ready(self):
         self.bluez.select(self.config['adapter'])
@@ -356,6 +413,9 @@ class Gateway:
                     pass
             return {'ok': True, 'sequence': self.sequence, 'event_id': self.event_id,
                     'events': [e for e in self.events if e['seq'] > after][-40:]}
+        if action == 'chip_reset':
+            self.chip_reset()
+            return {'ok': True}
         if action == 'pair_reply':
             self.bluez.reply(request.get('id'), request.get('accept'), request.get('value', ''))
             return {'ok': True}
@@ -524,6 +584,9 @@ class Gateway:
         finally:
             server.close()
             await server.wait_closed()
+            if self.reset_task:
+                self.reset_task.cancel()
+                await asyncio.gather(self.reset_task, return_exceptions=True)
             await self.serial.close()
             await self.advertising.close()
             await self.stop_scan_policy()
