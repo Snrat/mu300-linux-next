@@ -256,6 +256,8 @@ int main(void) {
 #include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdio.h>
+#include <string.h>
 typedef unsigned char u8;
 typedef struct { int v; } atomic_t;
 typedef int spinlock_t;
@@ -264,13 +266,14 @@ typedef int spinlock_t;
 #define atomic_sub(n,p) ((p)->v-=(n))
 #define time_after(a,b) ((long)((b)-(a))<0)
 #define TX_TIMEOUT_DROP_RATE 50
-#define SPRD_AC_MAX 4
+enum { SPRD_AC_VO, SPRD_AC_VI, SPRD_AC_BE, SPRD_AC_BK, SPRD_AC_MAX };
 enum sprd_mode { SPRD_MODE_NONE, SPRD_MODE_STATION, SPRD_MODE_AP, SPRD_MODE_P2P_GO };
 static unsigned long jiffies=1000;
 static int lines,limited,held,stopped;
+static char line[200];
 #define pr_err(...) (++lines)
 #define pr_info(...) (++lines)
-#define pr_err_ratelimited(...) (limited++<10?++lines:0)
+#define pr_err_ratelimited(...) (limited++<10?(++lines,snprintf(line,sizeof(line),__VA_ARGS__)):0)
 struct list_head { struct list_head *next,*prev; };
 struct sprd_msg { struct list_head list; unsigned long timeout; u8 mode; };
 struct sprd_msg_list { int unused; };
@@ -299,20 +302,24 @@ static void queue(struct sprd_qos_peer_list *q, struct qos_tx_t *all, int n, u8 
 int main(void) {
     struct sprd_priv priv; struct sprd_hif hif={&priv}; struct qos_tx_t all; struct sprd_qos_peer_list q={.p_lock=0};
     struct tx_mgmt tx={.hif=&hif,.tx_list={&all,&all,&all,&all}}; struct sprd_msg_list unused;
-    queue(&q,&all,0,SPRD_MODE_AP,0); assert(!tx_handle_timeout(&tx,&unused,&q,2) && !lines);
-    queue(&q,&all,40,SPRD_MODE_AP,1000); assert(!tx_handle_timeout(&tx,&unused,&q,2) && !lines && q.l_num.v==40);
+    queue(&q,&all,0,SPRD_MODE_AP,0); assert(!tx_handle_timeout(&tx,&unused,&q,SPRD_AC_BE,9) && !lines);
+    queue(&q,&all,40,SPRD_MODE_AP,1000); assert(!tx_handle_timeout(&tx,&unused,&q,SPRD_AC_BE,9) && !lines && q.l_num.v==40);
     queue(&q,&all,40,SPRD_MODE_AP,999);
-    assert(tx_handle_timeout(&tx,&unused,&q,2)==-ENOMEM && q.l_num.v==20 && all.mode_list_num.v==20);
+    assert(tx_handle_timeout(&tx,&unused,&q,SPRD_AC_BE,9)==-ENOMEM && q.l_num.v==20 && all.mode_list_num.v==20);
     assert(q.head_list.next==&frames[20].list);                  /* the oldest went */
     assert(tx.drop_data1_cnt==20 && !tx.drop_data2_cnt && stopped==1 && lines==1);
+    assert(!strcmp(line,"tx timeout drop num:20, l_num:40, mode:2, TID=BE, lut=9, dropped so far:20\n"));
     queue(&q,&all,21,SPRD_MODE_P2P_GO,999);
-    assert(tx_handle_timeout(&tx,&unused,&q,2)==-ENOMEM && q.l_num.v==11 && tx.drop_data2_cnt==10 && lines==2);
-    for (int i=0;i<1000;++i) { queue(&q,&all,1,SPRD_MODE_AP,999); assert(tx_handle_timeout(&tx,&unused,&q,2)==-ENOMEM && q.l_num.v==1); }
+    assert(tx_handle_timeout(&tx,&unused,&q,SPRD_AC_BE,9)==-ENOMEM && q.l_num.v==11 && tx.drop_data2_cnt==10 && lines==2);
+    assert(strstr(line,"num:10, l_num:21, mode:3, TID=BE, lut=9, dropped so far:30\n"));
+    for (int i=0;i<1000;++i) { queue(&q,&all,1,SPRD_MODE_AP,999); assert(tx_handle_timeout(&tx,&unused,&q,SPRD_AC_BE,9)==-ENOMEM && q.l_num.v==1); }
     assert(lines==10 && !held);                                  /* one frame stays; not a line on every pass */
     return 0;
 }
 ''')
-        self.assertNotIn('pr_err("TID=', (WLAN / 'tx.c').read_text())
+        caller = function((WLAN / 'tx.c').read_text(), 'tx_eachmode_data')
+        self.assertIn('\t\t\t\ttx_handle_timeout(tx_mgmt, list, p_list, i, j);\n', caller)
+        self.assertNotIn('pr_err', caller)
 
     def test_a_client_that_refuses_aggregation_does_not_fill_the_log(self):
         """It is asked again every three seconds, as before."""

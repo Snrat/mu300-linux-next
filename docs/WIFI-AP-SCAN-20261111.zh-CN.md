@@ -139,4 +139,4 @@ U30 Air 实测（6.18.70，热点上连着电脑）：
 
 没有验证：F50、V50（没有真机）和 M3（没有这一项的记录），都是同一驱动，以及 AX211 以外的客户端。
 
-另外不要在开着热点时手工 `iw dev wlan0 interface add … type managed` 再删除：三次都让热点不再接受新连接（信标还在），只能重启；换一个 MAC 也一样。原因没有查。`iw dev wlan0 scan ap-force` 仍会让已连的设备断网。
+另外不要在开着热点时手工 `iw dev wlan0 interface add … type managed` 再删除：三次都让热点不再接受新连接（信标还在），只能重启；换一个 MAC 也一样。原因没有查。到 fusion-1.3.7 为止，`iw dev wlan0 scan ap-force` 会让已连的设备断网；之后的版本里，热点上有客户端时驱动拒绝从热点接口扫描（`Resource busy (-16)`，还没有上机，见 [HARDWARE-ROUND-1.3.8](HARDWARE-ROUND-1.3.8.zh-CN.md)）。临时 `managed` 接口不在这个检查范围内。

@@ -25,8 +25,8 @@
 
 1. 运行 `iw dev wlan0 scan`，连做十次：每次立刻返回 `Resource busy (-16)`，`ping` 不断，客户端不用重连。内核日志有 `no scan from the access point while it has clients`，没有 `CMD_SCAN`。
 2. 网页“网络 > 无线”的扫描和信道分析照常列出附近网络，客户端不断线（走的是 P2P 设备，和 1.3.5 起一样）。
-3. 没有客户端时热点能正常开关；2.4 GHz、40 MHz 并且在无线设置里取消“强制 40MHz 模式”（`noscan=0`）时，热点也能启动，有无客户端、复位芯片（`echo rebootwcn > /proc/mdbg/at_cmd`）之后各一次。
-4. 手机连着热点息屏半小时后唤醒：能上网。看 `dmesg`：`tx_addba failed` 只在第 1、2、4、8……次被拒时各写一行（末尾有 `times=`），没有成批的 `tx drop`。
+3. 没有客户端时热点能正常开关；2.4 GHz、40 MHz 并且在无线设置里取消“强制 40MHz 模式”（`noscan=0`）时，热点也能启动，关热点前有客户端、复位芯片（`echo rebootwcn > /proc/mdbg/at_cmd`）各试一次。启动期间 `dmesg` 里没有新的 `no scan from the access point while it has clients`（看时间，第 1 项也会写这一行），`logread` 里没有 `Failed to request a scan of neighboring BSSes`，`wlan0` 还在 `br-lan` 里。不要只看是不是 40 MHz：附近有别的网络时，退回 20 MHz 是正常的。
+4. 手机连着热点息屏半小时后唤醒：能上网。看 `dmesg`：`tx_addba failed` 只在第 1、2、4、8……次被拒时各写一行（末尾有 `times=`）。丢帧每批只写一行 `tx timeout drop num:…`；出现 `num` 大于 0 的，记下整行，并隔 10 秒读两次 `mu300_tx_fc_stats`。
 
 ## 无线客户端：64 位十六进制密钥
 

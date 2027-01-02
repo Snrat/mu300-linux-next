@@ -226,11 +226,11 @@ static int tx_cmd(struct sprd_hif *hif, struct sprd_msg_list *list)
 
 static int tx_handle_timeout(struct tx_mgmt *tx_mgmt,
 			     struct sprd_msg_list *msg_list,
-			     struct sprd_qos_peer_list *p_list, int ac_index)
+			     struct sprd_qos_peer_list *p_list, int ac_index, int lut)
 {
 	u8 mode;
 	spinlock_t *lock;
-	int i, del_list_num;
+	int i, l_num, del_list_num;
 	struct list_head *tx_list;
 	struct sprd_msg *pos_buf, *temp_buf, *tailbuf;
 	struct sprd_priv *priv = tx_mgmt->hif->priv;
@@ -258,15 +258,10 @@ static int tx_handle_timeout(struct tx_mgmt *tx_mgmt,
 		i = 0;
 		lock = &p_list->p_lock;
 		spin_lock_bh(lock);
-		del_list_num = TX_TIMEOUT_DROP_RATE *
-		    atomic_read(&p_list->l_num) / 100;
-		if (del_list_num >= atomic_read(&p_list->l_num))
-			del_list_num = atomic_read(&p_list->l_num);
-		/* MU300: one line for the lot. Two per frame, for every client whose frames wait behind one that sleeps,
-		 * pushed everything else out of the kernel log (dikeckaan/mu300-linux#629).
-		 */
-		pr_err_ratelimited("tx timeout drop num:%d, l_num:%d, mode:%d\n",
-				   del_list_num, atomic_read(&p_list->l_num), mode);
+		l_num = atomic_read(&p_list->l_num);
+		del_list_num = TX_TIMEOUT_DROP_RATE * l_num / 100;
+		if (del_list_num >= l_num)
+			del_list_num = l_num;
 		spin_unlock_bh(lock);
 		list_for_each_entry_safe(pos_buf, temp_buf, tx_list, list) {
 			if (i >= del_list_num)
@@ -286,6 +281,14 @@ static int tx_handle_timeout(struct tx_mgmt *tx_mgmt,
 		spin_lock_bh(lock);
 		atomic_sub(del_list_num, &p_list->l_num);
 		spin_unlock_bh(lock);
+		/* MU300: one line for the lot. Two per frame, for every client whose frames wait behind one that sleeps,
+		 * pushed everything else out of the kernel log (dikeckaan/mu300-linux#629).
+		 */
+		pr_err_ratelimited("tx timeout drop num:%d, l_num:%d, mode:%d, TID=%s, lut=%d, dropped so far:%u\n",
+				   del_list_num, l_num, mode,
+				   ac_index == SPRD_AC_VO ? "VO" : ac_index == SPRD_AC_VI ? "VI" :
+				   ac_index == SPRD_AC_BE ? "BE" : "BK", lut,
+				   tx_mgmt->drop_data1_cnt + tx_mgmt->drop_data2_cnt);
 		return -ENOMEM;
 	}
 	return 0;
@@ -369,12 +372,7 @@ static int tx_eachmode_data(struct sprd_hif *hif, enum sprd_mode mode)
 		for (j = 0; j < MAX_LUT_NUM; j++) {
 			p_list = &tx_list->q_list[i].p_list[j];
 			if (atomic_read(&p_list->l_num) > 0) {
-				if (tx_handle_timeout(tx_mgmt, list, p_list, i))
-					pr_err_ratelimited("TID=%s%s%s%s, lut=%d, timeout!\n",
-							   (i == SPRD_AC_VO) ? "VO" : "",
-							   (i == SPRD_AC_VI) ? "VI" : "",
-							   (i == SPRD_AC_BE) ? "BE" : "",
-							   (i == SPRD_AC_BK) ? "BK" : "", j);
+				tx_handle_timeout(tx_mgmt, list, p_list, i, j);
 				p_list_num[i][j] = atomic_read(&p_list->l_num);
 				q_list_num[i] += p_list_num[i][j];
 			}
