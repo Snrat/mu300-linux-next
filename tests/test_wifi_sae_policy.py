@@ -126,5 +126,68 @@ class ReusableInterface(unittest.TestCase):
         self.assertNotIn('phy_supports_ap_sta_mcc', (TOP / PATCHES[0]).read_text(encoding='utf-8'))
 
 
+# OpenWrt v25.12.6's /usr/share/ucode/wifi/supplicant.uc, the part of setup_sta() that writes the key
+STATION_KEY = """	switch(config.auth_type) {
+	case 'psk':
+	case 'psk2':
+	case 'sae':
+	case 'psk-sae':
+		if (config.mode != 'mesh')
+			iface.wpa_key_mgmt(config);
+
+		if (config.mode == 'mesh' || config.auth_type == 'sae')
+			config.sae_password = `"${config.key}"`;
+		else
+			config.psk = `"${config.key}"`;
+
+		break;
+	}
+"""
+STATION_CHECK = """
+let iface = { wpa_key_mgmt: function() {} };
+function keys(config) {
+%s
+	return [ config.psk, config.sae_password ];
+}
+let raw = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', passphrase = substr(raw, 1);
+function check(mode, auth_type, key, psk, sae) {
+	let got = keys({ mode, auth_type, key });
+	if (got[0] !== psk || got[1] !== sae) die(`${mode} ${auth_type} ${length(key)}: ${got}`);
+}
+for (let auth in [ 'psk', 'psk2', 'psk-sae' ]) {
+	check('sta', auth, passphrase, `"${passphrase}"`, null);
+	check('sta', auth, '12345678', '"12345678"', null);
+	check('sta', auth, raw, raw, null);
+}
+check('sta', 'sae', raw, null, `"${raw}"`);		// an SAE password is any text
+check('mesh', 'psk2', raw, null, `"${raw}"`);
+print('PASS');
+"""
+
+
+class StationKey(unittest.TestCase):
+    def test_a_key_of_64_digits_is_not_a_passphrase_on_either_platform(self):
+        """A saved network whose key is the PSK itself was never joined (Wireless page; OpenWrt c1ce215cb)."""
+        patched = set()
+        for rel in PATCHES:
+            with tempfile.TemporaryDirectory() as d:
+                path = Path(d) / 'supplicant.uc'
+                path.write_text(STATION_KEY, encoding='utf-8', newline='\n')
+                edit = runpy.run_path(str(TOP / rel))['patch_station_key']
+                edit(path)
+                once = path.read_text(encoding='utf-8')
+                edit(path)
+                self.assertEqual(once, path.read_text(encoding='utf-8'), 'a second run changes nothing')
+                patched.add(once)
+            self.assertIn("patch_station_key(ucode / 'supplicant.uc')", (TOP / rel).read_text(encoding='utf-8'))
+        self.assertEqual(len(patched), 1)
+        if not ucode():
+            self.skipTest('ucode required')
+        run = lambda text: subprocess.run(ucode() + ['-e', STATION_CHECK % text], capture_output=True, text=True, timeout=60)
+        r = run(patched.pop())
+        self.assertEqual((r.returncode, r.stdout), (0, 'PASS'), r.stderr)
+        self.assertIn('sta psk 64', run(STATION_KEY).stderr, 'OpenWrt v25.12.6 quotes it')
+
+
 if __name__ == '__main__':
     unittest.main()

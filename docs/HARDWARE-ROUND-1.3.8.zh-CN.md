@@ -18,3 +18,20 @@
 10. 按下开启后一秒内执行 `/etc/init.d/unisoc-bluetooth restart`，做五次：之后状态是开或关都可以，但再开、再关都正常，日志同第 1 项。（离线已确认：在镜像里杀掉启动脚本后，下一次调用会等它的子进程结束。）
 
 没有 Pro 真机。Pro 上还要看：上面 1、2、3、6 项；热点和蓝牙都关掉时日志有 `power state change to 0`；Wi-Fi 固件卡死后，两个都关掉再打开热点能恢复。
+
+## Wi-Fi：热点上有客户端时不从热点接口扫描
+
+`sprd_wlan_combo` 也改了这一处，同样要用测试包。U30 Air，手机或电脑连着热点，持续 `ping`。
+
+1. 运行 `iw dev wlan0 scan`，连做十次：每次立刻返回 `Resource busy (-16)`，`ping` 不断，客户端不用重连。内核日志有 `no scan from the access point while it has clients`，没有 `CMD_SCAN`。
+2. 网页“网络 > 无线”的扫描和信道分析照常列出附近网络，客户端不断线（走的是 P2P 设备，和 1.3.5 起一样）。
+3. 没有客户端时热点能正常开关；2.4 GHz、40 MHz 并且在无线设置里取消“强制 40MHz 模式”（`noscan=0`）时，热点也能启动，有无客户端、复位芯片（`echo rebootwcn > /proc/mdbg/at_cmd`）之后各一次。
+4. 手机连着热点息屏半小时后唤醒：能上网。看 `dmesg`：`tx_addba failed` 只在第 1、2、4、8……次被拒时各写一行（末尾有 `times=`），没有成批的 `tx drop`。
+
+## 无线客户端：64 位十六进制密钥
+
+在网页“网络 > 无线”里加入一个网络，密钥填 `wpa_passphrase` 算出的 64 位十六进制数：能连上。以前一直连不上。U30 Air 和 Pro 都改了。
+
+## 顺带量一次（有时间再做）
+
+WPA2/WPA3 混合加密的速度：有人在 F50 上量到，PMF 为“可选”时聚合一直协商不成，四线程下载 110 Mbps，WPA2 是 604 Mbps（kanoqwq/mu300-linux#25）。U30 Air 上各用 `iperf3` 量一次，并看混合模式下只支持 WPA2 的客户端能不能加入、`tx_addba failed` 的 `reason` 是几。

@@ -76,6 +76,16 @@ def patch_reusable_wdev(path):
 ''')
 
 
+def patch_station_key(path):
+    """A 64-digit key is the PSK itself, as for an access point: in quotes wpa_supplicant takes it for a passphrase,
+    which has 63 characters at most, and the station never joins. OpenWrt c1ce215cb (openwrt-25.12, 2026-12-31)."""
+    replace(path,
+            '\t\t\tconfig.sae_password = `"${config.key}"`;\n\t\telse\n\t\t\tconfig.psk = `"${config.key}"`;\n',
+            '\t\t\tconfig.sae_password = `"${config.key}"`;\n'
+            '\t\telse if (length(config.key) == 64)\n\t\t\tconfig.psk = config.key;\n'
+            '\t\telse\n\t\t\tconfig.psk = `"${config.key}"`;\n')
+
+
 def patch_wifi(root):
     root = Path(root)
     patch_reusable_wdev(root / 'usr/share/hostap/common.uc')
@@ -94,6 +104,7 @@ def patch_wifi(root):
     # OpenWrt 25.12 normally uses the ucode generator; the shell path above
     # remains available to builds that deliberately select legacy scripts.
     ucode = root.parent / 'files-ucode/usr/share/ucode/wifi'
+    patch_station_key(ucode / 'supplicant.uc')
     path = ucode / 'ap.uc'
     replace(path, '\tconfig.wmm_enabled = 1;\n',
             '\tconfig.wmm_enabled = 1;\n'
