@@ -62,6 +62,9 @@ MU300 recovery: Wi-Fi TX goes on after 71 s
 | 之后有 pop，只有 `zero_credit_checks` 在增加 | 帧都交给了芯片，芯片不退回 |
 
 有一种情况不是故障：睡着的客户端占满了 1024 帧，别的帧只能等。这时也会写。
+[dikeckaan/mu300-linux#629](https://github.com/dikeckaan/mu300-linux/issues/629)（2027-01-02）很像这种情况：电脑睡眠后被唤醒，几分钟不通，同一秒别的设备也超时。报告里没有计数，不能确定。
+
+在驱动里等了 4 秒还没发出的帧会丢掉一半，这是原有的做法，没有改。1.3.7 之后每批只写一行 `tx timeout drop num:…`，以前每帧两行；客户端拒绝聚合（`tx_addba failed`）仍是每 3 秒再问一次，日志只写第 1、2、4、8……次。以前这两种日志几个小时就能把内核日志占满，要看的记录反而被冲掉。
 
 日志只在内存里，断电或强制重启就没了，**要在重启之前取**。热点不通时用 USB 连接，运行 `dmesg | grep -e 'MU300 recovery' -e 'edma tx send timeout' -e 'hang happened' -e 'fw_awake = 0'`，再保存整份 `dmesg`。
 

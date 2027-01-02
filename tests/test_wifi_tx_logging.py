@@ -249,6 +249,128 @@ int main(void) {
 }
 ''')
 
+    def test_frames_that_waited_too_long_are_dropped_with_one_line(self):
+        """Half the queue goes, as before; the log had two lines for each frame."""
+        self.run_c(r'''
+#include <assert.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stddef.h>
+typedef unsigned char u8;
+typedef struct { int v; } atomic_t;
+typedef int spinlock_t;
+#define atomic_read(p) ((p)->v)
+#define atomic_dec(p) (--(p)->v)
+#define atomic_sub(n,p) ((p)->v-=(n))
+#define time_after(a,b) ((long)((b)-(a))<0)
+#define TX_TIMEOUT_DROP_RATE 50
+#define SPRD_AC_MAX 4
+enum sprd_mode { SPRD_MODE_NONE, SPRD_MODE_STATION, SPRD_MODE_AP, SPRD_MODE_P2P_GO };
+static unsigned long jiffies=1000;
+static int lines,limited,held,stopped;
+#define pr_err(...) (++lines)
+#define pr_info(...) (++lines)
+#define pr_err_ratelimited(...) (limited++<10?++lines:0)
+struct list_head { struct list_head *next,*prev; };
+struct sprd_msg { struct list_head list; unsigned long timeout; u8 mode; };
+struct sprd_msg_list { int unused; };
+struct sprd_qos_peer_list { struct list_head head_list; spinlock_t p_lock; atomic_t l_num; };
+struct qos_tx_t { atomic_t mode_list_num; };
+struct sprd_priv { int unused; };
+struct sprd_hif { struct sprd_priv *priv; };
+struct tx_mgmt { struct sprd_hif *hif; struct { struct list_head to_send_list; } xmit_msg_list; struct qos_tx_t *tx_list[4];
+    unsigned int drop_data1_cnt,drop_data2_cnt; };
+#define list_first_entry(head,type,member) ((type *)((head)->next))
+#define list_for_each_entry_safe(pos,n,head,member) for (pos=(void *)(head)->next,n=(void *)pos->list.next; &pos->list!=(head); pos=n,n=(void *)n->list.next)
+static int list_empty(struct list_head *l) { return l->next==l; }
+static void spin_lock_bh(spinlock_t *l) { assert(!held++); }
+static void spin_unlock_bh(spinlock_t *l) { assert(!--held); }
+static void sprd_net_flowcontrl(struct sprd_priv *p, int mode, int on) { ++stopped; }
+static void tx_dequeue_data_msg(struct sprd_hif *h, struct sprd_msg *m, int ac) { m->list.prev->next=m->list.next; m->list.next->prev=m->list.prev; }
+''' + function((WLAN / 'tx.c').read_text(), 'tx_handle_timeout') + r'''
+static struct sprd_msg frames[64];
+static void queue(struct sprd_qos_peer_list *q, struct qos_tx_t *all, int n, u8 mode, unsigned long timeout) {
+    q->head_list.next=q->head_list.prev=&q->head_list; q->l_num.v=all->mode_list_num.v=n;
+    for (int i=0;i<n;++i) {
+        frames[i]=(struct sprd_msg){{&q->head_list,q->head_list.prev},timeout,mode};
+        q->head_list.prev->next=&frames[i].list; q->head_list.prev=&frames[i].list;
+    }
+}
+int main(void) {
+    struct sprd_priv priv; struct sprd_hif hif={&priv}; struct qos_tx_t all; struct sprd_qos_peer_list q={.p_lock=0};
+    struct tx_mgmt tx={.hif=&hif,.tx_list={&all,&all,&all,&all}}; struct sprd_msg_list unused;
+    queue(&q,&all,0,SPRD_MODE_AP,0); assert(!tx_handle_timeout(&tx,&unused,&q,2) && !lines);
+    queue(&q,&all,40,SPRD_MODE_AP,1000); assert(!tx_handle_timeout(&tx,&unused,&q,2) && !lines && q.l_num.v==40);
+    queue(&q,&all,40,SPRD_MODE_AP,999);
+    assert(tx_handle_timeout(&tx,&unused,&q,2)==-ENOMEM && q.l_num.v==20 && all.mode_list_num.v==20);
+    assert(q.head_list.next==&frames[20].list);                  /* the oldest went */
+    assert(tx.drop_data1_cnt==20 && !tx.drop_data2_cnt && stopped==1 && lines==1);
+    queue(&q,&all,21,SPRD_MODE_P2P_GO,999);
+    assert(tx_handle_timeout(&tx,&unused,&q,2)==-ENOMEM && q.l_num.v==11 && tx.drop_data2_cnt==10 && lines==2);
+    for (int i=0;i<1000;++i) { queue(&q,&all,1,SPRD_MODE_AP,999); assert(tx_handle_timeout(&tx,&unused,&q,2)==-ENOMEM && q.l_num.v==1); }
+    assert(lines==10 && !held);                                  /* one frame stays; not a line on every pass */
+    return 0;
+}
+''')
+        self.assertNotIn('pr_err("TID=', (WLAN / 'tx.c').read_text())
+
+    def test_a_client_that_refuses_aggregation_does_not_fill_the_log(self):
+        """It is asked again every three seconds, as before."""
+        pcie = (WLAN / 'pcie.c').read_text()
+        self.run_c(r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+typedef unsigned char u8; typedef unsigned short u16;
+#define GFP_KERNEL 0
+#define L_INFO 3
+#define kzalloc(n,f) calloc(1,n)
+#define kfree free
+enum { CMD_ADDBA_REQ=40, CMD_DELBA_REQ };
+enum { ADDBA_REQ_RESULT_SUCCESS, ADDBA_REQ_RESULT_FAIL, ADDBA_REQ_RESULT_TIMEOUT, ADDBA_REQ_RESULT_DECLINE };
+static int lines,answer;
+static unsigned int last;
+static void pr_err(const char *fmt, ...) { ++lines; }
+static bool is_power_of_2(unsigned long n) { last=n; return n && !(n&(n-1)); }
+static bool test_and_clear_bit(int bit, unsigned long *map) { bool was=*map>>bit&1; *map&=~(1UL<<bit); return was; }
+struct host_addba_param { u8 lut_index; struct { u16 tid; } addba_param; };
+struct sprd_peer_entry { unsigned long ba_tx_done_map; unsigned int ba_tx_refused; };
+struct sprd_hif { struct sprd_peer_entry peer_entry[32]; };
+struct sprd_priv { int unused; }; struct sprd_vif { int unused; };
+struct sprd_msg { u8 data[64]; };
+static struct sprd_hif hif; static struct sprd_msg message;
+static struct sprd_hif *sc2355_pcie_get_hif(void) { return &hif; }
+static struct sprd_msg *get_cmdbuf(struct sprd_priv *p, struct sprd_vif *v, int len, u8 id) { return &message; }
+static int sprd_get_debug_level(void) { return 0; }
+static void sc2355_hex_dump(const char *n, u8 *p, int len) {}
+static int send_cmd_recv_rsp(struct sprd_priv *p, struct sprd_msg *m, u8 *r, u16 *len) {
+    if (answer<0) return answer;
+    r[0]=answer; memcpy(r+1,m->data,sizeof(struct host_addba_param)); return 0;
+}
+''' + function(pcie, 'pcie_tx_ba_mgmt') + r'''
+static void ask(int lut, int tid) {
+    struct host_addba_param a={lut,{tid}};
+    hif.peer_entry[lut].ba_tx_done_map|=1UL<<tid;                    /* tx_prepare_addba() */
+    pcie_tx_ba_mgmt(NULL,NULL,&a,sizeof(a),CMD_ADDBA_REQ);
+}
+int main(void) {
+    answer=ADDBA_REQ_RESULT_DECLINE;
+    for (int i=1;i<=1200;++i) { ask(9,0); assert(!hif.peer_entry[9].ba_tx_done_map && last==(unsigned)i); }  /* an hour; free to ask again */
+    assert(lines==11);                                               /* 1, 2, 4 ... 1024 */
+    ask(3,5); assert(lines==12 && hif.peer_entry[3].ba_tx_refused==1);   /* another client's first */
+    answer=ADDBA_REQ_RESULT_SUCCESS; ask(9,0);
+    assert(lines==12 && hif.peer_entry[9].ba_tx_done_map==1);
+    return 0;
+}
+''')
+        setup = pcie[pcie.index('\tcase ADD_LUT_INDEX:'):]
+        self.assertIn('ba_tx_refused = 0;', setup[:setup.index('break;')])
+        answers = (WLAN / 'cmdevt.c').read_text()
+        self.assertIn('if (cmd_id != CMD_ADDBA_REQ)\n\t\t\t\tpr_warn("ctx_id:%d cmd_id:%d [%s]rsp received', answers)
+        ask = function((WLAN / 'tx.c').read_text(), 'tx_prepare_addba')
+        self.assertNotIn('pr_info(', ask + function(pcie, 'sc2355_pcie_tx_addba'))
+
     def test_diagnostics_read_only_and_legacy_build_wired(self):
         wlan, wcn = (WLAN / 'pcie.c').read_text(), WCN.read_text()
         self.assertIn('module_param_cb(mu300_tx_fc_stats, &mu300_tx_fc_stats_ops, NULL, 0444)', wlan)

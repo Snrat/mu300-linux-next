@@ -753,8 +753,10 @@ int sc2355_send_cmd_recv_rsp(struct sprd_priv *priv, struct sprd_msg *msg, u8 *r
 			*rlen = min(*rlen, plen);
 			ctx_id = hdr->common.mode;
 			memcpy(rbuf, hdr->paydata, *rlen);
-			pr_warn("ctx_id:%d cmd_id:%d [%s]rsp received\n",
-				ctx_id, cmd_id, cmdevt_cmd2str(cmd_id));
+			/* MU300: pcie_tx_ba_mgmt() logs what came of this one, and not every time */
+			if (cmd_id != CMD_ADDBA_REQ)
+				pr_warn("ctx_id:%d cmd_id:%d [%s]rsp received\n",
+					ctx_id, cmd_id, cmdevt_cmd2str(cmd_id));
 			if (cmd_id == CMD_OPEN)
 				rbuf[0] = ctx_id;
 		}

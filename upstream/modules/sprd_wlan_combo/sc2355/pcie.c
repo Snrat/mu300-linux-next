@@ -13,6 +13,7 @@
 #include <linux/regmap.h>
 #include <linux/of_device.h>
 #include <linux/atomic.h>
+#include <linux/log2.h>
 #include <linux/moduleparam.h>
 #include <linux/rcupdate.h>
 
@@ -754,10 +755,14 @@ static void pcie_tx_ba_mgmt(struct sprd_priv *priv, struct sprd_vif *vif,
 		tid = addba->addba_param.tid;
 		if (!test_and_clear_bit(tid, &peer_entry->ba_tx_done_map))
 			goto out;
-		pr_err
-		    ("%s, %d, tx_addba failed, reason=%d, lut_index=%d, tid=%d, map=%lu\n",
-		     __func__, __LINE__, rbuf[0], addba->lut_index, tid,
-		     peer_entry->ba_tx_done_map);
+		/* MU300: a client that refuses is asked again every three seconds for as long as it has traffic. Its
+		 * first refusal is logged, then the 2nd, 4th, 8th...: four lines each time filled the kernel log
+		 * (dikeckaan/mu300-linux#629).
+		 */
+		if (is_power_of_2(++peer_entry->ba_tx_refused))
+			pr_err("%s, %d, tx_addba failed, reason=%d, lut_index=%d, tid=%d, map=%lu, times=%u\n",
+			       __func__, __LINE__, rbuf[0], addba->lut_index, tid,
+			       peer_entry->ba_tx_done_map, peer_entry->ba_tx_refused);
 	}
 out:
 	kfree(rbuf);
@@ -1828,6 +1833,7 @@ void sc2355_pcie_event_sta_lut(struct sprd_vif *vif, u8 *data, u16 len)
 		hif->peer_entry[i].ht_enable = sta_lut->is_ht_enable;
 		hif->peer_entry[i].vht_enable = sta_lut->is_vht_enable;
 		hif->peer_entry[i].ba_tx_done_map = 0;
+		hif->peer_entry[i].ba_tx_refused = 0;
 		hif->tx_num[i] = 0;
 
 		pr_info("ctx_id%d,action%d,lut%d,%x:%x:%x:%x:%x:%x\n",
@@ -1871,7 +1877,7 @@ void sc2355_pcie_tx_addba(struct sprd_hif *hif,
 
 	addba.lut_index = peer_entry->lut_index;
 	ether_addr_copy(addba.perr_mac_addr, peer_entry->tx.da);
-	pr_info("%s, lut=%d, tid=%d\n", __func__, peer_entry->lut_index, tid);
+	pr_debug("%s, lut=%d, tid=%d\n", __func__, peer_entry->lut_index, tid);
 	addba.dialog_token = 1;
 	addba.addba_param.amsdu_permit = 0;
 	addba.addba_param.ba_policy = DOT11_ADDBA_POLICY_IMMEDIATE;

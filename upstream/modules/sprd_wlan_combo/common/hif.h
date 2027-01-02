@@ -102,6 +102,8 @@ struct sprd_peer_entry {
 	u8 ip_acquired;
 	/* tx ba done based on tid */
 	unsigned long ba_tx_done_map;
+	/* MU300: refused since this entry was set up, for the log */
+	unsigned int ba_tx_refused;
 	u8 vowifi_enabled;
 	u8 vowifi_pkt_cnt;
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))

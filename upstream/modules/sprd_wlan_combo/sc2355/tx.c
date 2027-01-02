@@ -229,9 +229,8 @@ static int tx_handle_timeout(struct tx_mgmt *tx_mgmt,
 			     struct sprd_qos_peer_list *p_list, int ac_index)
 {
 	u8 mode;
-	char *pinfo;
 	spinlock_t *lock;
-	int cnt, i, del_list_num;
+	int i, del_list_num;
 	struct list_head *tx_list;
 	struct sprd_msg *pos_buf, *temp_buf, *tailbuf;
 	struct sprd_priv *priv = tx_mgmt->hif->priv;
@@ -263,21 +262,19 @@ static int tx_handle_timeout(struct tx_mgmt *tx_mgmt,
 		    atomic_read(&p_list->l_num) / 100;
 		if (del_list_num >= atomic_read(&p_list->l_num))
 			del_list_num = atomic_read(&p_list->l_num);
-		pr_info("tx timeout drop num:%d, l_num:%d",
-			del_list_num, atomic_read(&p_list->l_num));
+		/* MU300: one line for the lot. Two per frame, for every client whose frames wait behind one that sleeps,
+		 * pushed everything else out of the kernel log (dikeckaan/mu300-linux#629).
+		 */
+		pr_err_ratelimited("tx timeout drop num:%d, l_num:%d, mode:%d\n",
+				   del_list_num, atomic_read(&p_list->l_num), mode);
 		spin_unlock_bh(lock);
 		list_for_each_entry_safe(pos_buf, temp_buf, tx_list, list) {
 			if (i >= del_list_num)
 				break;
-			pr_err("%s:%d buf->timeout\n", __func__, __LINE__);
-			if (pos_buf->mode <= SPRD_MODE_AP) {
-				pinfo = "STA/AP mode";
-				cnt = tx_mgmt->drop_data1_cnt++;
-			} else {
-				pinfo = "P2P mode";
-				cnt = tx_mgmt->drop_data2_cnt++;
-			}
-			pr_err("tx drop %s, dropcnt:%u\n", pinfo, cnt);
+			if (pos_buf->mode <= SPRD_MODE_AP)
+				tx_mgmt->drop_data1_cnt++;
+			else
+				tx_mgmt->drop_data2_cnt++;
 			tx_dequeue_data_msg(tx_mgmt->hif, pos_buf, ac_index);
 			atomic_dec(&tx_mgmt->tx_list[mode]->mode_list_num);
 #if defined(MORE_DEBUG)
@@ -373,11 +370,11 @@ static int tx_eachmode_data(struct sprd_hif *hif, enum sprd_mode mode)
 			p_list = &tx_list->q_list[i].p_list[j];
 			if (atomic_read(&p_list->l_num) > 0) {
 				if (tx_handle_timeout(tx_mgmt, list, p_list, i))
-					pr_err("TID=%s%s%s%s, timeout!\n",
-					       (i == SPRD_AC_VO) ? "VO" : "",
-					       (i == SPRD_AC_VI) ? "VI" : "",
-					       (i == SPRD_AC_BE) ? "BE" : "",
-					       (i == SPRD_AC_BK) ? "BK" : "");
+					pr_err_ratelimited("TID=%s%s%s%s, lut=%d, timeout!\n",
+							   (i == SPRD_AC_VO) ? "VO" : "",
+							   (i == SPRD_AC_VI) ? "VI" : "",
+							   (i == SPRD_AC_BE) ? "BE" : "",
+							   (i == SPRD_AC_BK) ? "BK" : "", j);
 				p_list_num[i][j] = atomic_read(&p_list->l_num);
 				q_list_num[i] += p_list_num[i][j];
 			}
@@ -556,8 +553,8 @@ static void tx_prepare_addba(struct sprd_hif *hif, unsigned char lut_index,
 		if (((timespec64_to_ns(&time) -
 		      timespec64_to_ns(&peer_entry->time[tid])) / 1000000) > 3000 ||
 		      peer_entry->time[tid].tv_nsec == 0) {
-			pr_info("%s, %d, tx_addba, tid=%d\n", __func__,
-				__LINE__, tid);
+			pr_debug("%s, %d, tx_addba, tid=%d\n", __func__,
+				 __LINE__, tid);
 			ktime_get_real_ts64(&peer_entry->time[tid]);
 			if (!test_and_set_bit(tid, &peer_entry->ba_tx_done_map)) {
 				if (hif->hw_type == SPRD_HW_SC2355_PCIE) {
@@ -573,8 +570,8 @@ static void tx_prepare_addba(struct sprd_hif *hif, unsigned char lut_index,
 		if (((timespec_to_ns(&time) -
 		      timespec_to_ns(&peer_entry->time[tid])) / 1000000) > 3000 ||
 		      peer_entry->time[tid].tv_nsec == 0) {
-			pr_info("%s, %d, tx_addba, tid=%d\n", __func__,
-				__LINE__, tid);
+			pr_debug("%s, %d, tx_addba, tid=%d\n", __func__,
+				 __LINE__, tid);
 			getnstimeofday(&peer_entry->time[tid]);
 			if (!test_and_set_bit(tid, &peer_entry->ba_tx_done_map)) {
 				if (hif->hw_type == SPRD_HW_SC2355_PCIE) {
