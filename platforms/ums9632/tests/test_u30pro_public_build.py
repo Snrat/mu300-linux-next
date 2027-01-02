@@ -96,6 +96,25 @@ class PublicInputs(unittest.TestCase):
         self.assertEqual(get.call_count,2)
         self.assertEqual(get.call_args_list[0].args[0].full_url,get.call_args_list[1].args[0].full_url)
 
+    def test_interrupted_download_resumes_or_restarts_when_range_is_ignored(self):
+        content = b'pinned input'
+        for honors_range in (True, False):
+            with self.subTest(honors_range=honors_range):
+                target = self.root / f'input-{honors_range}'
+                first = io.BytesIO(content[:4])
+                first.headers = {'Content-Length': str(len(content))}
+                if honors_range:
+                    second = io.BytesIO(content[4:])
+                    second.status = 206
+                    second.headers = {'Content-Range': f'bytes 4-{len(content)-1}/{len(content)}'}
+                else:
+                    second = io.BytesIO(content)
+                with mock.patch.object(bootstrap.urllib.request, 'urlopen', side_effect=[first, second]) as get:
+                    with mock.patch.object(bootstrap.time, 'sleep'):
+                        bootstrap.fetch(self.record(content), target)
+                self.assertEqual(get.call_args_list[1].args[0].get_header('Range'), 'bytes=4-')
+                self.assertEqual(target.read_bytes(), content)
+
     def test_missing_public_asset_is_not_retried_or_substituted(self):
         error = bootstrap.urllib.error.HTTPError('https://example.test/missing',404,'missing',None,None)
         with mock.patch.object(bootstrap.urllib.request,'urlopen',side_effect=error) as get:
@@ -103,6 +122,23 @@ class PublicInputs(unittest.TestCase):
                 bootstrap.fetch(self.record(b'content'),self.root/'input')
         self.assertEqual(get.call_count,1)
         self.assertFalse((self.root/'input').exists())
+
+    def test_toolchain_mirror_resumes_with_the_same_checksum(self):
+        content = b'pinned toolchain'
+        record = self.record(content)
+        record['mirrors'] = ['https://mirror.example.test/toolchain']
+        first = io.BytesIO(content[:4])
+        first.headers = {'Content-Length': str(len(content))}
+        mirror = io.BytesIO(content[4:])
+        mirror.status = 206
+        mirror.headers = {'Content-Range': f'bytes 4-{len(content)-1}/{len(content)}'}
+        with mock.patch.object(bootstrap.urllib.request, 'urlopen', side_effect=[first, mirror]) as get:
+            with mock.patch.object(bootstrap.time, 'sleep'):
+                target = bootstrap.fetch(record, self.root/'toolchain')
+        request = get.call_args_list[1].args[0]
+        self.assertEqual(request.full_url, record['mirrors'][0])
+        self.assertEqual(request.get_header('Range'), 'bytes=4-')
+        self.assertEqual(target.read_bytes(), content)
 
     def test_modified_cache_is_not_overwritten_or_redownloaded(self):
         target = self.root/'input'

@@ -14,6 +14,10 @@
     },
     "toolchain": {
       "url": "https://downloads.openwrt.org/releases/25.12.6/targets/armsr/armv8/openwrt-toolchain-25.12.6-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64.tar.zst",
+      "mirrors": [
+        "https://mirrors.ustc.edu.cn/openwrt/releases/25.12.6/targets/armsr/armv8/openwrt-toolchain-25.12.6-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64.tar.zst",
+        "https://mirrors.tuna.tsinghua.edu.cn/openwrt/releases/25.12.6/targets/armsr/armv8/openwrt-toolchain-25.12.6-armsr-armv8_gcc-14.3.0_musl.Linux-x86_64.tar.zst"
+      ],
       "sha256": "3daaf41e6d7416183dfaa7ddb35c5c6743c5101200046e3fc26af8a89dab1148"
     },
     "native": {

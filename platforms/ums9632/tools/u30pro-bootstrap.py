@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import platform
+import re
 import runpy
 import shutil
 import subprocess
@@ -51,25 +52,48 @@ def fetch(record, destination):
         if not destination.is_file() or sha(destination) != record['sha256']:
             raise ValueError('Cached input checksum mismatch; inspect '+str(destination))
         return destination
-    if not record['url'].startswith('https://'):
+    urls = (record['url'], *record.get('mirrors', ()))
+    if any(not url.startswith('https://') for url in urls):
         raise ValueError('Public build inputs require HTTPS')
     destination.parent.mkdir(parents=True, exist_ok=True)
     pending = destination.with_name(destination.name+'.partial')
     if pending.is_symlink():
         raise ValueError('Download partial is a symlink')
-    print('Downloading '+record['url'], flush=True)
-    request = urllib.request.Request(record['url'], headers={'User-Agent': 'u30pro-openwrt-builder/1'})
+    offset = 0
     for attempt in range(3):
+        url = urls[attempt % len(urls)]
+        print(f'Downloading {url} (offset {offset})', flush=True)
+        headers = {'User-Agent': 'u30pro-openwrt-builder/1'}
+        if offset:
+            headers['Range'] = f'bytes={offset}-'
+        request = urllib.request.Request(url, headers=headers)
         try:
-            with urllib.request.urlopen(request, timeout=60) as source, pending.open('wb') as target:
-                shutil.copyfileobj(source, target, 1 << 20)
+            with urllib.request.urlopen(request, timeout=60) as source:
+                response_headers = getattr(source, 'headers', {})
+                if getattr(source, 'status', 200) == 206:
+                    extent = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)', response_headers.get('Content-Range', ''))
+                    if not offset or not extent or int(extent[1]) != offset or int(extent[2]) + 1 != int(extent[3]):
+                        raise ValueError('Invalid range response from pinned input: ' + url)
+                    expected = int(extent[3])
+                else:
+                    # A server can ignore Range and send the complete file.
+                    offset = 0
+                    length = response_headers.get('Content-Length')
+                    expected = int(length) if length is not None else None
+                with pending.open('ab' if offset else 'wb') as target:
+                    while block := source.read(1 << 20):
+                        target.write(block)
+                        offset += len(block)
+                if expected is not None and offset < expected:
+                    raise http.client.IncompleteRead(b'', expected - offset)
             break
         except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead) as error:
             if isinstance(error, urllib.error.HTTPError) and error.code not in (429,500,502,503,504):
-                raise ValueError('Public input download failed: '+record['url']+'; '+str(error)) from error
+                if len(urls) == 1 or error.code not in (403,404):
+                    raise ValueError('Public input download failed: '+url+'; '+str(error)) from error
             if attempt == 2:
-                raise ValueError('Public input download failed after 3 attempts: '+record['url']+'; '+str(error)) from error
-            print('Transient download failure; retrying the same pinned URL ('+str(attempt+2)+'/3)', flush=True)
+                raise ValueError('Public input download failed after 3 attempts: '+url+'; '+str(error)) from error
+            print(f'Public input download failed: {error}. Retrying ({attempt+2}/3)', flush=True)
             time.sleep(2*(attempt+1))
     if sha(pending) != record['sha256']:
         raise ValueError('Downloaded input checksum mismatch; retained '+str(pending))
