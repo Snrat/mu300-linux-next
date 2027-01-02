@@ -18,7 +18,7 @@ sudo apt-get install -y git python3 build-essential clang llvm lld cmake ninja-b
   pkg-config bc bison flex libelf-dev libssl-dev libncurses-dev rsync cpio \
   xz-utils zstd lz4 patch curl ca-certificates openssl file kmod busybox \
   docker.io qemu-user-static binfmt-support g++-aarch64-linux-gnu binutils-aarch64-linux-gnu \
-  python3-pil
+  python3-pil python3-lz4
 ```
 
 启动 Docker。构建中的 ARM64 OpenWrt 容器使用
@@ -67,7 +67,8 @@ python3 tools/build-release.py status --profiles u30pro-6.18
 | 输入 | 公开来源 |
 | --- | --- |
 | Linux 6.18.71 | kernel.org 官方源码归档 |
-| OpenWrt 根文件系统、ARM64 musl 工具链 | OpenWrt 25.12.6 官方下载站 |
+| OpenWrt 根文件系统 | OpenWrt 25.12.6 官方下载站 |
+| ARM64 musl 工具链 | 先从 OpenWrt 25.12.6 官方下载站取，失败时改用中科大、清华镜像站，都按同一个 SHA-256 核对 |
 | json-c / libubox / ubus / UCI 开发库与头文件 | 从 OpenWrt 对应版本的公开源码归档编译，供链接使用；不替换系统运行库 |
 | BusyBox | busybox.net 官方源码，本仓库编译为静态 ARM64 程序 |
 | AT 传输和硬件服务、屏幕程序 | 本仓库和已固定的原生源码，现场编译 |

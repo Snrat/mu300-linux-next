@@ -173,10 +173,13 @@ def extract(path, destination, *, strip_root=False):
 
 
 def materialize(archive, target, identity, *, strip_root=True):
+    # Where a file may come from is not what it is: trees unpacked before a mirror was listed stay valid.
+    content = lambda record: {k: v for k, v in record.items() if k != 'mirrors'}
+    identity = content(identity)
     target = Path(target)
     receipt = target/'.u30pro-input.json'
     if target.exists():
-        if target.is_symlink() or not receipt.is_file() or json.loads(receipt.read_text()) != identity:
+        if target.is_symlink() or not receipt.is_file() or content(json.loads(receipt.read_text())) != identity:
             raise ValueError('Unowned/stale input tree: '+str(target))
         return target
     pending = target.with_name(target.name+'.extracting')

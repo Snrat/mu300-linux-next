@@ -29,7 +29,7 @@ Fedora 上用已有的 Podman 时传入 `--container-engine podman`。Fusion 在
 sudo apt-get install -y git python3 python3-venv build-essential clang llvm lld cmake ninja-build \
   pkg-config bc bison flex libelf-dev libssl-dev libncurses-dev libasan8 libubsan1 busybox \
   rsync cpio xz-utils zstd lz4 patch curl ca-certificates openssl file kmod \
-  docker.io qemu-user-static binfmt-support
+  docker.io qemu-user-static binfmt-support python3-pil python3-lz4
 sudo update-binfmts --enable qemu-aarch64
 ```
 
@@ -38,7 +38,7 @@ Fedora 的宿主编译依赖可通过以下软件包准备。工作区缓存中�
 ```sh
 sudo dnf install git python3 gcc make cmake clang llvm lld bison flex m4 \
   elfutils-libelf-devel openssl-devel pkgconf-pkg-config binutils bc \
-  cpio patch xz zstd lz4 kmod curl ca-certificates
+  cpio patch xz zstd lz4 kmod curl ca-certificates python3-pillow python3-lz4
 ```
 
 一次发布有同一固件的四个包（G4 起，按系统分包）：`MU300-<版本>-windows-x64.zip` 顶层放 `Fusion-Installer.exe`

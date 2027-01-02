@@ -192,6 +192,14 @@ class PublicInputs(unittest.TestCase):
         bootstrap.materialize(archive, target, identity)
         with self.assertRaisesRegex(ValueError, 'Unowned/stale'):
             bootstrap.materialize(archive, target, self.record(b'other'))
+        # a mirror added later does not make the tree another one, a changed file does
+        mirrored = {**identity, 'mirrors': ['https://mirror.example.test/input']}
+        self.assertEqual(bootstrap.materialize(archive, target, mirrored), target)
+        with self.assertRaisesRegex(ValueError, 'Unowned/stale'):
+            bootstrap.materialize(archive, target, {**mirrored, 'sha256': '0'*64})
+        other = self.root/'mirrored'
+        bootstrap.materialize(archive, other, mirrored)
+        self.assertEqual((other/'.u30pro-input.json').read_text(), (target/'.u30pro-input.json').read_text())
 
     def test_default_paths_do_not_require_the_maintainers_machine(self):
         config = json.loads((TOP.parents[1]/'tools/build-layout.json').read_text())['ums9632']
