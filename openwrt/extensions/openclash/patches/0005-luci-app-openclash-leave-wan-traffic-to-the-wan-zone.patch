@@ -1,0 +1,135 @@
+luci-app-openclash: leave traffic from the WAN to the WAN zone
+
+The rules that hand traffic to the proxy did not look at the interface it came from, and what they redirect or send to
+the TUN device is accepted ahead of the WAN zone. A neighbour on the uplink's network, such as another guest of a
+hotel's Wi-Fi, could send its traffic to the router and go through the user's proxy, in every mode, and its DNS queries
+to the router went to the proxy's resolver. All these rules leave out the interfaces of the WAN zone now. A device that
+is in another zone as well is still served, as on a router with one port.
+
+The fault is vernesong/OpenClash issue 5359, which the dev branch fixes with a rewrite (a4b70735), not taken here.
+
+Changed for MU300 Fusion (https://github.com/Snrat/mu300-linux-next), 2027-01-02. Same licence as
+luci-app-openclash (GPL-3.0-only).
+
+--- a/root/etc/init.d/openclash
++++ b/root/etc/init.d/openclash
+@@ -1431,6 +1431,19 @@ if [ -n "$FW4" ]; then
+       nft add rule inet fw4 srcnat meta nfproto {ipv4} counter jump openclash_post comment \"OpenClash Bypass Gateway Compatible\"
+    fi
+ 
++   #what comes in from the WAN is not taken over; a device that is in another zone too does not count as the WAN
++   not_wan=$(nft list chain inet fw4 input 2>/dev/null |awk '
++      / jump input_/ {
++         zone = $0; sub(/.* jump input_/, "", zone); sub(/ .*/, "", zone)
++         sub(/ jump input_.*/, "")
++         while (match($0, /"[^"]*"/)) {
++            if (zone == "wan") wan[substr($0, RSTART, RLENGTH)]; else other[substr($0, RSTART, RLENGTH)]
++            $0 = substr($0, RSTART + RLENGTH)
++         }
++      }
++      END { for (i in wan) if (!(i in other)) { printf "%s%s", sep, i; sep = ", " } }')
++   [ -n "$not_wan" ] && not_wan="iifname != { $not_wan }"
++
+    #intranet allowed
+    if [ "$intranet_allowed" -eq 1 ]; then
+       if [ -n "$intranet_allowed_wan_name" ] && [ "$intranet_allowed_wan_name" != "0" ]; then
+@@ -1469,10 +1482,10 @@ if [ -n "$FW4" ]; then
+                   ACBLACKDNSFILTER="$ACBLACKDNSFILTER ether saddr != @lan_ac_black_macs"
+                fi
+             fi
+-            nft insert rule inet fw4 dstnat position 0 meta nfproto {ipv4} meta l4proto {tcp,udp} th dport 53 ${ACBLACKDNSFILTER} counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
++            nft insert rule inet fw4 dstnat position 0 $not_wan meta nfproto {ipv4} meta l4proto {tcp,udp} th dport 53 ${ACBLACKDNSFILTER} counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
+          else
+-            nft insert rule inet fw4 dstnat position 0 meta nfproto {ipv4} meta l4proto {tcp,udp} th dport 53 ip saddr @lan_ac_white_ips counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
+-            nft insert rule inet fw4 dstnat position 0 meta nfproto {ipv4} meta l4proto {tcp,udp} th dport 53 ether saddr @lan_ac_white_macs counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
++            nft insert rule inet fw4 dstnat position 0 $not_wan meta nfproto {ipv4} meta l4proto {tcp,udp} th dport 53 ip saddr @lan_ac_white_ips counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
++            nft insert rule inet fw4 dstnat position 0 $not_wan meta nfproto {ipv4} meta l4proto {tcp,udp} th dport 53 ether saddr @lan_ac_white_macs counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
+          fi
+       fi
+    elif [ "$enable_redirect_dns" -eq 2 ]; then
+@@ -1493,7 +1506,7 @@ if [ -n "$FW4" ]; then
+          nft add rule inet fw4 openclash_dns_redirect meta nfproto {ipv4} meta l4proto {tcp,udp} th dport 53 ip saddr @lan_ac_white_ips counter redirect to "$dns_port" comment \"OpenClash DNS Hijack\"
+          nft add rule inet fw4 openclash_dns_redirect meta nfproto {ipv4} meta l4proto {tcp,udp} th dport 53 ether saddr @lan_ac_white_macs counter redirect to "$dns_port" comment \"OpenClash DNS Hijack\"
+       fi
+-      nft 'insert rule inet fw4 dstnat position 0 meta nfproto {ipv4} meta l4proto {tcp,udp} th dport 53 counter jump openclash_dns_redirect'
++      nft "insert rule inet fw4 dstnat position 0 $not_wan meta nfproto {ipv4} meta l4proto {tcp,udp} th dport 53 counter jump openclash_dns_redirect"
+    fi
+ 
+    add_router_dns_hijack_nft ipv4
+@@ -1530,7 +1543,7 @@ if [ -n "$FW4" ]; then
+       fi
+ 
+       nft add rule inet fw4 openclash ip protocol tcp counter redirect to "$proxy_port"
+-      nft 'add rule inet fw4 dstnat meta nfproto {ipv4} ip protocol tcp counter jump openclash'
++      nft "add rule inet fw4 dstnat $not_wan meta nfproto {ipv4} ip protocol tcp counter jump openclash"
+ 
+       # Accept redirected traffic in input chain (needed when zone input policy is REJECT without DNAT rules)
+       if [ -z "$(nft list chain inet fw4 input 2>/dev/null | grep 'ct status dnat accept')" ]; then
+@@ -1580,7 +1593,7 @@ if [ -n "$FW4" ]; then
+ 
+             nft 'add rule inet fw4 openclash_mangle ip protocol udp counter jump openclash_upnp'
+             nft add rule inet fw4 openclash_mangle meta l4proto { udp } mark set "$PROXY_FWMARK" tproxy ip to 127.0.0.1:"$tproxy_port" counter accept
+-            nft 'add rule inet fw4 mangle_prerouting meta nfproto {ipv4} ip protocol udp counter jump openclash_mangle'
++            nft "add rule inet fw4 mangle_prerouting $not_wan meta nfproto {ipv4} ip protocol udp counter jump openclash_mangle"
+          fi
+          if [ "$enable_udp_proxy" -ne 1 ] && [ "$en_mode" = "fake-ip" ]; then
+             check_mod "nft_tproxy"
+@@ -1590,7 +1603,7 @@ if [ -n "$FW4" ]; then
+             nft 'add chain inet fw4 openclash_mangle'
+             nft 'flush chain inet fw4 openclash_mangle'
+             nft add rule inet fw4 openclash_mangle meta l4proto { udp } ip daddr { "$fakeip_range" } mark set "$PROXY_FWMARK" tproxy ip to 127.0.0.1:"$tproxy_port" counter accept
+-            nft 'add rule inet fw4 mangle_prerouting meta nfproto {ipv4} ip protocol udp counter jump openclash_mangle'
++            nft "add rule inet fw4 mangle_prerouting $not_wan meta nfproto {ipv4} ip protocol udp counter jump openclash_mangle"
+          fi
+ 
+          #router self proxy udp
+@@ -1765,7 +1778,7 @@ if [ -n "$FW4" ]; then
+          nft add rule inet fw4 openclash_mangle meta l4proto { udp } mark set "$PROXY_FWMARK" counter
+       fi
+ 
+-      nft 'add rule inet fw4 mangle_prerouting meta nfproto {ipv4} counter jump openclash_mangle'
++      nft "add rule inet fw4 mangle_prerouting $not_wan meta nfproto {ipv4} counter jump openclash_mangle"
+ 
+       #TUN FORWORD
+       nft insert rule inet fw4 forward position 0 meta nfproto {ipv4} oifname utun counter accept comment \"OpenClash TUN Forward\"
+@@ -1829,10 +1842,10 @@ if [ -n "$FW4" ]; then
+                      ACBLACKDNSFILTER="$ACBLACKDNSFILTER ether saddr != @lan_ac_black_macs"
+                   fi
+                fi
+-               nft insert rule inet fw4 dstnat position 0 meta nfproto {ipv6} ip6 nexthdr {tcp,udp} th dport 53 ${ACBLACKDNSFILTER} counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
++               nft insert rule inet fw4 dstnat position 0 $not_wan meta nfproto {ipv6} ip6 nexthdr {tcp,udp} th dport 53 ${ACBLACKDNSFILTER} counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
+             else
+-               nft insert rule inet fw4 dstnat position 0 meta nfproto {ipv6} ip6 nexthdr {tcp,udp} th dport 53 ip6 saddr @lan_ac_white_ipv6s counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
+-               nft insert rule inet fw4 dstnat position 0 meta nfproto {ipv6} ip6 nexthdr {tcp,udp} th dport 53 ether saddr @lan_ac_white_macs counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
++               nft insert rule inet fw4 dstnat position 0 $not_wan meta nfproto {ipv6} ip6 nexthdr {tcp,udp} th dport 53 ip6 saddr @lan_ac_white_ipv6s counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
++               nft insert rule inet fw4 dstnat position 0 $not_wan meta nfproto {ipv6} ip6 nexthdr {tcp,udp} th dport 53 ether saddr @lan_ac_white_macs counter redirect to "$DNSPORT" comment \"OpenClash DNS Hijack\"
+             fi
+          elif [ "$enable_redirect_dns" -eq 2 ]; then
+             if [ "$lan_ac_mode" != "1" ]; then
+@@ -1850,7 +1863,7 @@ if [ -n "$FW4" ]; then
+                nft add rule inet fw4 openclash_dns_redirect meta nfproto {ipv6} ip6 nexthdr {tcp,udp} th dport 53 ip6 saddr @lan_ac_white_ipv6s counter redirect to "$dns_port" comment \"OpenClash DNS Hijack\"
+                nft add rule inet fw4 openclash_dns_redirect meta nfproto {ipv6} ip6 nexthdr {tcp,udp} th dport 53 ether saddr @lan_ac_white_macs counter redirect to "$dns_port" comment \"OpenClash DNS Hijack\"
+             fi
+-            nft 'insert rule inet fw4 dstnat position 0 meta nfproto {ipv6} ip6 nexthdr {tcp,udp} th dport 53 counter jump openclash_dns_redirect'
++            nft "insert rule inet fw4 dstnat position 0 $not_wan meta nfproto {ipv6} ip6 nexthdr {tcp,udp} th dport 53 counter jump openclash_dns_redirect"
+          fi
+       fi
+ 
+@@ -1906,7 +1919,7 @@ if [ -n "$FW4" ]; then
+             nft "add rule inet fw4 openclash_v6 $rule counter return"
+          fi
+          nft add rule inet fw4 openclash_v6 ip6 nexthdr {tcp} counter redirect to "$proxy_port"
+-         nft 'add rule inet fw4 dstnat ip6 nexthdr {tcp} counter jump openclash_v6'
++         nft "add rule inet fw4 dstnat $not_wan ip6 nexthdr {tcp} counter jump openclash_v6"
+       fi
+ 
+       #TProxy & TUN & Redirect udp
+@@ -1978,7 +1991,7 @@ if [ -n "$FW4" ]; then
+          fi
+       fi
+ 
+-      nft 'add rule inet fw4 mangle_prerouting meta nfproto {ipv6} counter jump openclash_mangle_v6'
++      nft "add rule inet fw4 mangle_prerouting $not_wan meta nfproto {ipv6} counter jump openclash_mangle_v6"
+ 
+       #router self proxy
+       if [ "$router_self_proxy" = "1" ]; then

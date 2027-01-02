@@ -1,0 +1,199 @@
+luci-app-passwall2: follow the addresses of the LAN
+
+DNS over IPv6 is only intercepted for the networks in psw2_direct6. The LAN's were read once, when PassWall2 starts.
+A public prefix that comes later, or changes, was missing: a client that asks an IPv6 DNS server went past the DNS
+rules, and blocked or redirected names resolved as if PassWall2 were off. The networks are now read from the devices
+of the firewall's lan zone, and again on every interface event.
+
+Upstream commit: https://github.com/Openwrt-Passwall/openwrt-passwall2/commit/6c11926
+(2026-12-16, after the 26.12.1 release; upstream issues 1374 and 1375), by lwbwrt, unchanged.
+
+--- a/root/etc/hotplug.d/iface/98-passwall2
++++ b/root/etc/hotplug.d/iface/98-passwall2
+@@ -1,19 +1,23 @@
+ #!/bin/sh
+ 
+ [ "$ACTION" = "ifup" ] || [ "$ACTION" = "ifupdate" ] || exit 0
+-[ -n "$DEVICE" ] || exit 0
+ 
+ . /usr/share/passwall2/utils.sh
+ 
+-[ -f "${LOCK_PATH}/${CONFIG}_ready.lock" ] || exit 0
+ [ "$(get_cache_var "ENABLED_DEFAULT_ACL")" = "1" ] || [ "$(get_cache_var "ENABLED_ACLS")" = "1" ] || exit 0
++USE_TABLES=$(get_cache_var "USE_TABLES")
++
++# LAN address and upstream PD updates can arrive on non-default interfaces.
++[ -n "$USE_TABLES" ] && { "${APP_PATH}/${USE_TABLES}.sh" update_lan_sets >/dev/null 2>&1 & }
++
++[ -f "${LOCK_PATH}/${CONFIG}_ready.lock" ] || exit 0
++[ -n "$DEVICE" ] || exit 0
+ 
+ default_device=$(ip route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); break } exit }')
+ default6_device=$(ip -6 route show default 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); break } exit }')
+ [ "$default_device" = "$DEVICE" ] || [ "$default6_device" = "$DEVICE" ] || exit 0
+ 
+ if [ "$ACTION" = "ifupdate" ]; then
+-	USE_TABLES=$(get_cache_var "USE_TABLES")
+ 	[ -n "$USE_TABLES" ] && { "${APP_PATH}/${USE_TABLES}.sh" update_wan_sets >/dev/null 2>&1 & }
+ 	exit 0
+ fi
+--- a/root/usr/share/passwall2/iptables.sh
++++ b/root/usr/share/passwall2/iptables.sh
+@@ -642,6 +642,19 @@ update_wan_sets() {
+ 	) 9>"${LOCK_PATH}/${CONFIG}_update_wan_sets.lock"
+ }
+ 
++update_lan_sets() {
++	[ -z "$(command -v get_lan_devices)" ] && . "$UTILS_PATH"
++
++	(
++		flock -x 9 || exit 1
++
++		local devices=$(get_lan_devices)
++		[ -n "$devices" ] || exit 0
++		get_lan_cidrs 4 $devices | sed "s/^/add $IPSET_DIRECT /" | ipset -! -R
++		get_lan_cidrs 6 $devices | sed "s/^/add $IPSET_DIRECT6 /" | ipset -! -R
++	) 9>"${LOCK_PATH}/${CONFIG}_update_lan_sets.lock"
++}
++
+ set_tproxy_sysctl() {
+ 	# Disable IPv4 rp_filter for TPROXY compatibility.
+ 	sysctl -w net.ipv4.conf.all.rp_filter=0 >/dev/null 2>&1
+@@ -684,24 +697,7 @@ add_firewall_rule() {
+ 		fi
+ 	done
+ 
+-	# Ignore special IP ranges
+-	local lan_ifname lan_ip
+-	lan_ifname=$(uci -q -p /tmp/state get network.lan.ifname)
+-	[ -n "$lan_ifname" ] && {
+-		lan_ip=$(ip address show $lan_ifname | grep -w "inet" | awk '{print $2}')
+-		lan_ip6=$(ip address show $lan_ifname | grep -w "inet6" | awk '{print $2}')
+-		#log_i18n 1 "local network segments (%s) direct connection: %s" "IPv4" "${lan_ip}"
+-		#log_i18n 1 "local network segments (%s) direct connection: %s" "IPv6" "${lan_ip6}"
+-
+-		[ -n "$lan_ip" ] && ipset -! -R <<-EOF
+-			$(echo $lan_ip | sed -e "s/ /\n/g" | sed -e "s/^/add $IPSET_DIRECT /")
+-		EOF
+-
+-		[ -n "$lan_ip6" ] && ipset -! -R <<-EOF
+-			$(echo $lan_ip6 | sed -e "s/ /\n/g" | sed -e "s/^/add $IPSET_DIRECT6 /")
+-		EOF
+-	}
+-
++	update_lan_sets
+ 	update_wan_sets
+ 
+ 	[ -n "$ISP_DNS" ] && {
+@@ -982,6 +978,7 @@ gen_include() {
+ 		)
+ 	}
+ 	cat <<-EOF >> $FWI
++		${MY_PATH} update_lan_sets
+ 		${__ipt}
+ 
+ 		${__ip6t}
+@@ -1045,6 +1042,9 @@ filter_direct_node_list)
+ update_wan_sets)
+ 	update_wan_sets "$@"
+ 	;;
++update_lan_sets)
++	update_lan_sets
++	;;
+ stop)
+ 	stop
+ 	;;
+--- a/root/usr/share/passwall2/nftables.sh
++++ b/root/usr/share/passwall2/nftables.sh
+@@ -679,6 +679,19 @@ update_wan_sets() {
+ 	) 9>"${LOCK_PATH}/${CONFIG}_update_wan_sets.lock"
+ }
+ 
++update_lan_sets() {
++	[ -z "$(command -v get_lan_devices)" ] && . "$UTILS_PATH"
++
++	(
++		flock -x 9 || exit 1
++
++		local devices=$(get_lan_devices)
++		[ -n "$devices" ] || exit 0
++		get_lan_cidrs 4 $devices | insert_nftset "$NFTSET_DIRECT"
++		get_lan_cidrs 6 $devices | insert_nftset "$NFTSET_DIRECT6"
++	) 9>"${LOCK_PATH}/${CONFIG}_update_lan_sets.lock"
++}
++
+ set_tproxy_sysctl() {
+ 	# Disable IPv4 rp_filter for TPROXY compatibility.
+ 	sysctl -w net.ipv4.conf.all.rp_filter=0 >/dev/null 2>&1
+@@ -724,19 +737,7 @@ add_firewall_rule() {
+ 		fi
+ 	done
+ 
+-	# Ignore special IP ranges
+-	local lan_ifname lan_ip
+-	lan_ifname=$(uci -q -p /tmp/state get network.lan.ifname)
+-	[ -n "$lan_ifname" ] && {
+-		lan_ip=$(ip address show $lan_ifname | grep -w "inet" | awk '{print $2}')
+-		lan_ip6=$(ip address show $lan_ifname | grep -w "inet6" | awk '{print $2}')
+-		#log_i18n 1 "local network segments (%s) direct connection: %s" "IPv4" "${lan_ip}"
+-		#log_i18n 1 "local network segments (%s) direct connection: %s" "IPv6" "${lan_ip6}"
+-
+-		[ -n "$lan_ip" ] && echo $lan_ip | insert_nftset $NFTSET_DIRECT
+-		[ -n "$lan_ip6" ] && echo $lan_ip6 | insert_nftset $NFTSET_DIRECT6
+-	}
+-
++	update_lan_sets
+ 	update_wan_sets
+ 
+ 	[ -n "$ISP_DNS" ] && {
+@@ -978,6 +979,7 @@ gen_include() {
+ 	__nft=$(cat <<- EOF
+ 		[ -z "\$(nft list chain $NFTABLE_NAME mangle_prerouting | grep PSW2)" ] && nft -f ${nft_chain_file}
+ 
++		${MY_PATH} update_lan_sets
+ 		${MY_PATH} update_wan_sets
+ 	EOF
+ 	)
+@@ -1027,6 +1029,9 @@ mwan3_stop)
+ update_wan_sets)
+ 	update_wan_sets "$@"
+ 	;;
++update_lan_sets)
++	update_lan_sets
++	;;
+ stop)
+ 	stop
+ 	;;
+--- a/root/usr/share/passwall2/utils.sh
++++ b/root/usr/share/passwall2/utils.sh
+@@ -447,6 +447,30 @@ get_wan_ips() {
+ 	echo "$NET_ADDR"
+ }
+ 
++get_lan_devices() {
++	local zone zones networks network device
++	zones=$(uci -q show firewall | awk -F '[.=]' '
++		$3 == "zone" { zones[$2] = 1 }
++		$3 == "name" && $4 == "\047lan\047" && zones[$2] { print $2 }
++	')
++	for zone in $zones; do
++		networks="$networks $(uci -q get "firewall.$zone.network")"
++	done
++	[ -n "$zones" ] || networks=lan
++
++	for network in $networks; do
++		network_get_device device "$network" && printf '%s\n' "$device"
++	done | sort -u
++}
++
++get_lan_cidrs() {
++	local family="$1" device
++	shift
++	for device in "$@"; do
++		ip -o "-$family" addr show dev "$device" 2>/dev/null
++	done | awk 'NF >= 4 && !seen[$4]++ { print $4 }'
++}
++
+ get_local_ips() {
+ 	local family="$1"
+ 	local ALL_IPS WAN_IPS ip NET_ADDR

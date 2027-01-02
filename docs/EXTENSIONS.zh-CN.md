@@ -252,20 +252,20 @@ python3 tools/build-extension.py openclash --workspace WS --output release/exten
 - 官方源的 APK 由 apk 按已签名索引校验下载；这些单个 APK 本身不带签名，所以构建只记录下载时的 SHA-256，复用缓存时核对。自己编译的 APK 未签名，apk 安装时用 `--allow-untrusted`；来源由扩展包的清单签名保证（见上文“扩展包格式”）。构建出的包本身未签名，发布前按“签名与发布”签名。
 - 离线测试：`python3 tools/tests/test-extension-build.py`、`python3 installer/tests/test_extension.py`、`python3 -m unittest tests.test_fusion_extensions tests.test_mu300_ext`。`test_mu300_ext` 在目标 rootfs 容器里运行真实的 `mu300-ext` 和 busybox `unzip`，apk 换成 `tests/fixtures/fake-apk`（它也模拟升级、`*.apk-new` 和软件包的 post-install/post-upgrade 脚本）；需要 `MU300_TEST_RUNTIME_IMAGE=localhost/u30pro-rootfs:25.12.6` 和 `MU300_TEST_BUSYBOX`（发行输入里的完整 busybox）。签名扩展包的用例要调用更新器的 python3 辅助程序，只在带 python3 的镜像里运行（例如用 `podman import --arch arm64` 导入一份发行的 `mu300-openwrt.tar.gz`），主机还要有 `ssh-keygen`。再给 `MU300_TEST_EXTENSIONS`（构建好的扩展包目录）和 `MU300_TEST_DEFAULT_ROOTFS`（默认镜像的 `mu300-openwrt.tar.gz`）时，还会用真实 apk 对默认镜像的软件包数据库模拟每个扩展包，并按系统整包更新的方式真实重装一遍（`RealReinstall`）；对三个镜像各运行一次。扩展索引和发布命令见 `tests/test_fusion_extensions.py`，设备端见 `tests/test_fusion_update.py` 的 `Extensions`，网页见 `tests/test_fusion_extensions_page.py` 和 `openwrt/tests/fusion-extensions-browser.py`。
 
-下表是配方现在锁定的版本（2026-12-15）。
+下表是配方现在锁定的版本（2027-01-02）。
 
 | 扩展 | 版本 | 上游（锁定提交） | 许可 |
 | --- | --- | --- | --- |
-| PassWall2 | 26.12.1-1（`luci-app-passwall2` 26.12.1-r2，带补丁 0001） | Openwrt-Passwall/openwrt-passwall2 `73964c0c`（tag 26.12.1-1） | GPL-3.0-only |
+| PassWall2 | 26.12.1-2（`luci-app-passwall2` 26.12.1-r3，带补丁 0001–0005） | Openwrt-Passwall/openwrt-passwall2 `73964c0c`（tag 26.12.1-1） | GPL-3.0-only |
 | 包配方 | | Openwrt-Passwall/openwrt-passwall-packages `1ad22706` | 无许可文件，按组件 |
 | Xray-core | 26.11.9-r2（OpenWrt 25.12.6 官方源的签名包，未重编，Go 1.27.5） | XTLS/Xray-core `676eaf66`，openwrt/packages `net/xray-core` | MPL-2.0 |
 | geoview | 0.2.9（源码编译，SDK 的 Go 1.27.1） | snowie2000/geoview `eab57dff` | Apache-2.0（配方声明，上游无许可文件） |
 | tcping | 0.3（源码编译） | Lienol/tcping `db910183` | GPL-2.0-only |
 | chinadns-ng | 2025.08.09（上游预编译二进制，未重编） | zfl9/chinadns-ng `23af4b1b`，SHA-256 `42ddd494…` | AGPL-3.0-only |
 | sing-box | 1.13.21-r2（OpenWrt 25.12.6 官方源的签名包，未重编，Go 1.26.12；PassWall2 和 HomeProxy 用同一个） | SagerNet/sing-box，openwrt/packages `net/sing-box` | GPL-3.0-or-later |
-| OpenClash | 0.48.002-3（`luci-app-openclash` 0.48.002-r2，带补丁 0001–0003） | vernesong/OpenClash `e553e82e`（tag v0.48.002） | GPL-3.0-only |
-| mihomo | 1.19.35（上游发行二进制，未重编，Go 1.26.12；OpenClash 和 Nikki 用同一个文件） | MetaCubeX/mihomo `af0c8cd6`，`mihomo-linux-arm64-v1.19.35.gz`（20,698,645 字节）SHA-256 `c905e5b2…`；OpenClash 装到 `/etc/openclash/core/clash_meta`（`openclash-core-mihomo`），Nikki 装到 `/usr/bin/mihomo`（`nikki-core-mihomo`） | GPL-3.0-only |
-| Nikki | 1.27.0-1（`luci-app-nikki` 1.27.0-r1，带补丁 0001–0003；`nikki` 2026.12.12-r1） | nikkinikki-org/OpenWrt-nikki `2f47af55`（tag v1.27.0） | GPL-3.0-or-later（仓库许可为 GPL-3.0 文本，包配方写 GPL3.0+） |
+| OpenClash | 0.48.002-4（`luci-app-openclash` 0.48.002-r3，带补丁 0001–0006） | vernesong/OpenClash `e553e82e`（tag v0.48.002） | GPL-3.0-only |
+| mihomo | 1.19.36（上游发行二进制，未重编，Go 1.26.12；OpenClash 和 Nikki 用同一个文件） | MetaCubeX/mihomo `d3dadabf`，`mihomo-linux-arm64-v1.19.36.gz`（22,864,950 字节）SHA-256 `8ded8c05…`；OpenClash 装到 `/etc/openclash/core/clash_meta`（`openclash-core-mihomo`），Nikki 装到 `/usr/bin/mihomo`（`nikki-core-mihomo`） | GPL-3.0-only |
+| Nikki | 1.27.0-2（`luci-app-nikki` 1.27.0-r1，带补丁 0001–0003；`nikki` 2026.12.12-r1） | nikkinikki-org/OpenWrt-nikki `2f47af55`（tag v1.27.0） | GPL-3.0-or-later（仓库许可为 GPL-3.0 文本，包配方写 GPL3.0+） |
 | HomeProxy | 26.275.28698-3（`luci-app-homeproxy` 26.275.28698~fadaa67） | immortalwrt/homeproxy `fadaa676`（master，上游没有 tag） | GPL-2.0-only |
 | 上网认证（Fusion Portal） | 1.0.0-6（`luci-app-fusion-portal` 1.0.0-r6，noarch，不带其他软件包） | 本仓库 `openwrt/luci-app-fusion-portal`（提交见配方） | MIT |
 
@@ -280,6 +280,14 @@ python3 tools/build-extension.py openclash --workspace WS --output release/exten
   - 补丁 0002（上游 `4cf0b328`，按 `255b45c0` 更正）：TUN 和混合模式下，核心自行重启会重建 `utun`，路由表 354 里的默认路由随之消失，而守护脚本只在整张表为空时才修复；表里总有 `throw` 条目，所以它从不修复，流量不经代理直接从 WAN 出去。补丁改为按模式检查 `utun` 的默认路由（只有 IPv6 用 TUN 时只查 IPv6），缺了就重载规则；守护脚本每分钟检查一次，所以核心重启后约一分钟内恢复。用真实的 `ip` 在独立的网络命名空间里重建 `utun` 核对过两种模式；没有在设备上验证。
   - 补丁 0003 加 `PKG_RELEASE:=2`：上游 Makefile 没有发布号，不加的话 apk 会把打过补丁的包当作已装的 0.48.002，不替换文件。
   - 这是 `luci-app-openclash` 第一次真正原地升级（build 1、2 同版本号）。它的升级前脚本把 `/etc/openclash`（含内核）和网页界面复制到 `/tmp`，装完再放回；在 MU300 根文件系统的容器里用真实 apk 从 build 2 升级，`/tmp` 峰值约 103 MB（含解开的扩展包），装完即清，设置、自己加的文件都保留，内核换成 1.19.35。用户从 OpenClash 页面自己换过内核时，apk 保留用户的那一份。
+- 2027-01-02 的更新（只有离线测试，没有上机；还没有发布）：
+  - PassWall2 留在 26.12.1。上游 27.1.1（2027-01-01）写出的配置要求 Xray 26.12.22 以上，官方 25.12 源现在只有 26.11.9，它会拒绝启动；降低这个要求也不行，新写法里的拦截规则旧内核不认识。官方源更新 Xray 后再升，最好等 27.1.1 之后的版本：发布次日上游就修了几处分流规则的问题。
+  - PassWall2 补丁 0002（上游 `6c11926`）、0003（本仓库）：IPv6 的 DNS 劫持只对 `psw2_direct6` 里的来源网段生效，原来只在启动时读一次 LAN 接口的地址。运营商只给一个 /64，由 LAN 和 WAN 共用：客户端的地址在这个网段里，路由器自己在 `br-lan` 上只有一个 /128，网段是 `ndp-learn` 加的路由。所以客户端不在名单里，它直接问运营商 IPv6 DNS 时绕过 PassWall2 的 DNS 规则，被屏蔽或要走代理的域名照样解析出真实地址。上游的修正改成每次接口变化都重新读取地址，在我们的系统上读到的仍是 /128；0003 把 LAN 接口上没有网关的路由也算进去，只取 /48 到 /64：LAN 区域里的隧道可能带 `2000::/3`，而名单里的地址是不走代理的。用真实的 `ip` 和 `nft` 在网络命名空间里核对过：补丁前、只用 0002、两个都用，客户端地址分别是不在、不在、在。
+  - PassWall2 补丁 0004（上游 `5485629`）：订阅或规则更新时也能关掉它。0005（上游 `23ee45b`）：日志里不再出现订阅链接，链接里常带账号令牌。
+  - OpenClash 补丁 0004：`fw4` 每次重载都会清空规则，OpenClash 随后补回，但五分钟内超过十次就跳过，以后也没有人补；守护脚本只检查规则的顺序。现在每分钟也检查规则在不在，不在就补回。
+  - OpenClash 补丁 0005：它把流量交给代理的规则不分来自哪个接口，而且在 WAN 区域的规则之前就放行。连着别人的 Wi-Fi 上网时，同一网络里的邻居把流量送到路由器，就能用上用户的代理。现在这些规则（TCP、UDP、TUN、DNS，IPv4 和 IPv6）都不含 WAN 区域的接口；同时也属于别的区域的接口照旧。用真实的 `nft` 和数据包核对过重定向、TUN 和 IPv6：补丁前邻居能用，补丁后不能，局域网客户端不变。
+  - OpenClash 补丁 0006：订阅配了 AGE 密钥时，每次更新都把私钥放在 `X-Age-Public-Key` 头里发给订阅服务器。现在发公钥，没有保存公钥就由 mihomo 从私钥算出来。用过这个功能的用户应该换一对密钥。
+  - mihomo 1.19.36（OpenClash 和 Nikki 共用）：UID、进程名规则能匹配路由器自己程序的 IPv4 流量，h2mux 的填充不再带出未初始化的内存。超出范围的数字现在会报错，例如 `DST-PORT,65537` 以前被当成端口 1。程序解开后多约 5.8 MB，OpenClash 升级时 `/tmp` 的峰值也相应增加。
 - 内核模块包（`kmod-*`）来自官方源里与基础镜像内核记录一致的版本；运行内核是否内置对应功能不在构建时验证（两套内核配置里 TUN、NFT_TPROXY、NFT_SOCKET 为内置；U30 Air 已在 B1 实机上创建 `socket transparent` 与 `tproxy` 规则，Pro 未实测）。
 
 ## Nikki 与 HomeProxy（2026-12-02）

@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import subprocess
@@ -266,14 +267,64 @@ class Recipes(unittest.TestCase):
                 with self.subTest(platform=platform, option=option):
                     self.assertEqual(options.get(option, 'y'), 'y')
 
+    def passwall2_patches(self):
+        (pkg,) = [p for p in be.load_recipe('passwall2')['sdk']['packages'] if p.get('patches')]
+        self.assertEqual(pkg['name'], 'luci-app-passwall2')
+        return pkg, pkg['patches']
+
+    @unittest.skipUnless(os.name == 'posix', 'runs the functions with sh')
+    def test_passwall2_intercepts_ipv6_dns_of_the_whole_lan(self):
+        """A mobile network's /64 is shared with the LAN: the router's own address there is a /128, the prefix a route."""
+        _, names = self.passwall2_patches()
+        utils = patch_changes('passwall2', names[1])['root/usr/share/passwall2/utils.sh'][1]
+        ours = patch_changes('passwall2', names[2])
+        self.assertEqual(sorted(ours), ['root/etc/hotplug.d/iface/98-passwall2', 'root/usr/share/passwall2/utils.sh'])
+        function = utils[utils.index('get_lan_cidrs() {'):]
+        function = function[:function.index('}') + 1]
+        address = function.index('\t\tip -o "-$family" addr show dev "$device" 2>/dev/null')
+        fixed = function[:address + 1] + ours['root/usr/share/passwall2/utils.sh'][1] + function[address + 1:]
+        ip = r"""ip() { case "$*" in
+"-o -4 addr show dev br-lan") echo '7: br-lan    inet 192.168.77.1/24 brd 192.168.77.255 scope global br-lan' ;;
+"-o -6 addr show dev br-lan") echo '7: br-lan    inet6 2001:db8:1:2::5/128 scope global nodad'
+  echo '7: br-lan    inet6 fd66:1126:7956::1/60 scope global noprefixroute'; echo '7: br-lan    inet6 fe80::1/64 scope link' ;;
+"-6 route show dev br-lan") printf '%s\n' '2001:db8:1:2::77 metric 1024 pref medium' '2001:db8:1:2::/64 metric 128 pref medium' \
+  '2001:db8:9::/56 via fd66:1126:7956::2 metric 1024 pref medium' \\
+  '2000::/3 proto static metric 1024 pref medium' '3000::/4 proto static metric 1024 pref medium' 'fd66:1126:7956::/60 proto static metric 1024 pref medium' \
+  'fe80::/64 proto kernel metric 256 pref medium' ;;
+*) exit 9 ;; esac; }
+"""
+        nets = lambda lines, family: sh(ip + '\n'.join(lines) + '\nget_lan_cidrs %s br-lan' % family)
+        own = '2001:db8:1:2::5/128\nfd66:1126:7956::1/60\nfe80::1/64\n'
+        self.assertEqual(nets(function, 6), (0, own), "upstream's own: the clients' network is not in it")
+        self.assertEqual(nets(fixed, 6), (0, own + '2001:db8:1:2::/64\n'))
+        self.assertEqual(nets(fixed, 4), (0, '192.168.77.1/24\n'))
+        # every interface event asks again, and once more when the route came after it
+        hotplug = '\n'.join(ours['root/etc/hotplug.d/iface/98-passwall2'][1])
+        self.assertEqual(hotplug.count('update_lan_sets'), 2)
+        self.assertIn('sleep 15', hotplug)
+
+    @unittest.skipUnless(os.name == 'posix', 'runs the function with sh')
+    def test_passwall2_can_be_switched_off_during_an_update(self):
+        _, names = self.passwall2_patches()
+        added = patch_changes('passwall2', names[3])['root/etc/init.d/passwall2'][1]
+        function = '\n'.join(added[added.index('all_disabled() {'):added.index('}') + 1])
+        get = 'config_n_get() { case "$2" in enabled) echo "$ON" ;; acl_enable) echo "$ACL" ;; *) echo "$3" ;; esac; }\n'
+        off = lambda **env: sh(get + function + '\nall_disabled', **env)[0] == 0
+        self.assertTrue(off(ON='0', ACL='0'))
+        self.assertFalse(off(ON='1', ACL='0'))
+        self.assertFalse(off(ON='0', ACL='1'))
+
+    def test_passwall2_logs_no_subscription_link(self):
+        _, names = self.passwall2_patches()
+        ((path, (removed, added)),) = patch_changes('passwall2', names[4]).items()
+        self.assertEqual((path, removed), ('luasrc/passwall2/api.lua', []))
+        self.assertIn('\tresult = result:gsub("[Hh][Tt][Tt][Pp][Ss]?://%S+", "[URL]")', added)
+
     @unittest.skipUnless(os.name == 'posix', 'runs the script with sh')
     def test_passwall2_removal_deletes_only_its_own_firewall_section(self):
-        recipe = be.load_recipe('passwall2')
-        (pkg,) = [p for p in recipe['sdk']['packages'] if p.get('patches')]
-        self.assertEqual(pkg['name'], 'luci-app-passwall2')
+        pkg, (name, *_) = self.passwall2_patches()
         # a patched app must not pass for upstream's own release of the same version
         self.assertGreater(pkg['release'], int(pkg['expect']['PKG_RELEASE']))
-        (name,) = pkg['patches']
         changes = patch_changes('passwall2', name)
         self.assertEqual(list(changes), ['Makefile'])
         removed, added = changes['Makefile']
@@ -326,9 +377,9 @@ class Recipes(unittest.TestCase):
     def test_patched_openclash_replaces_the_installed_one(self):
         # extension builds 1 and 2 installed 0.48.002 without a release; apk skips a package of the same version
         (pkg,) = be.load_recipe('openclash')['sdk']['packages']
-        self.assertEqual(len(pkg['patches']), 3)
+        self.assertEqual(len(pkg['patches']), 6)
         self.assertNotIn('release', pkg)  # the builder can only replace a PKG_RELEASE line, upstream has none
-        self.assertEqual(self.openclash_patch('0003'), {'Makefile': ([], ['PKG_RELEASE:=2'])})
+        self.assertEqual(self.openclash_patch('0003'), {'Makefile': ([], ['PKG_RELEASE:=3'])})
 
     def test_openclash_accepts_ruby_3_4_numbers_and_still_no_dangerous_syntax(self):
         (change,) = self.openclash_patch('0001').items()
@@ -377,6 +428,68 @@ class Recipes(unittest.TestCase):
         # what v0.48.002 looked at: the throw entries keep the table from ever being empty
         self.assertEqual(old_check, '[ -z "$(ip route list table 354)" ]')
         self.assertFalse(missing(old_check, en_mode='fake-ip-tun', ipv6_mode='0', V4=throw, V6=''))
+
+    @unittest.skipUnless(os.name == 'posix', 'runs the function with sh')
+    def test_openclash_watchdog_notices_missing_rules(self):
+        ((path, (_, added)),) = self.openclash_patch('0004').items()
+        self.assertEqual(path, 'root/usr/share/openclash/openclash_watchdog.sh')
+        function = '\n'.join(added[added.index('proxy_rules_missing()'):added.index('}') + 1])
+        # "firewall" is skipped after ten reloads in five minutes: that is one way the rules went missing
+        self.assertIn('         /etc/init.d/openclash reload "manual"', added)
+        nft = 'nft() { case "$*" in "list chain inet fw4 dstnat") echo "$NAT" ;; "list chain inet fw4 mangle_prerouting") echo "$MANGLE" ;; *) exit 9 ;; esac; }\n'
+        missing = lambda mode, nat='', mangle='', fw4='/sbin/fw4': sh(
+            nft + function + '\nproxy_rules_missing', en_mode=mode, NAT=nat, MANGLE=mangle, FW4=fw4) == (0, '')
+        nat = 'meta nfproto { ipv4 } ip protocol tcp counter packets 3 bytes 180 jump openclash'
+        dns = 'udp dport 53 counter packets 3 bytes 180 jump openclash_dns_redirect'
+        mangle = 'meta nfproto { ipv4 } counter packets 3 bytes 180 jump openclash_mangle'
+        for mode in ('fake-ip', 'redir-host', 'redir-host-mix'):
+            self.assertFalse(missing(mode, nat=nat + '\n' + dns), mode)
+            self.assertTrue(missing(mode, nat=dns, mangle=mangle), mode)
+        for mode in ('fake-ip-tun', 'redir-host-tun'):
+            self.assertFalse(missing(mode, mangle=mangle), mode)
+            self.assertTrue(missing(mode, nat=nat), mode)
+        self.assertFalse(missing('fake-ip', fw4=''))  # iptables is not looked at
+
+    @unittest.skipUnless(os.name == 'posix', 'runs the lines with sh')
+    def test_openclash_takes_over_nothing_that_comes_from_the_wan(self):
+        ((path, (removed, added)),) = self.openclash_patch('0005').items()
+        self.assertEqual(path, 'root/etc/init.d/openclash')
+        names = '\n'.join(added[added.index("   not_wan=$(nft list chain inet fw4 input 2>/dev/null |awk '"):][:11])
+        self.assertTrue(names.endswith('&& not_wan="iifname != { $not_wan }"'), names)
+        rules = [line.strip() for line in added if line.strip().startswith('nft ')]
+        self.assertEqual(len(rules), 14)  # TCP, UDP and TUN, DNS in both modes, for IPv4 and IPv6
+        plain = lambda rule: rule.replace('$not_wan ', '').replace('nft "', 'nft \'').rstrip('"\'')
+        self.assertEqual([plain(r) for r in rules], [line.strip().rstrip('"\'') for line in removed])
+        chain = r"""nft() { case "$*" in "list chain inet fw4 input") printf '%s\n' 'type filter hook input priority filter; policy drop;' \
+  'iif "lo" accept comment "!fw4: Accept traffic from loopback"' \
+  'iifname { "br-lan", "eth9" } jump input_lan comment "!fw4: Handle lan IPv4/IPv6 input traffic"' "$WAN" ;; *) echo "$*" ;; esac; }
+"""
+        comment = ' jump input_wan comment "!fw4: Handle wan IPv4/IPv6 input traffic"'
+        for wan, expected in (('iifname "sipa_eth0"' + comment, {'"sipa_eth0"'}),
+                              ('iifname { "wlan0", "sipa_eth0" }' + comment, {'"sipa_eth0"', '"wlan0"'}),
+                              ('iifname { "eth9", "sipa_eth0" }' + comment, {'"sipa_eth0"'}),  # eth9 is in the LAN zone too
+                              ('iifname "eth9"' + comment, set()),
+                              ('', set())):  # no WAN zone, as on an access point: as before
+            code, out = sh(chain + names + '\necho "$not_wan"\n' + '\n'.join(rules), WAN=wan)
+            guard, *lines = out.splitlines()
+            self.assertEqual(set(re.findall('"[^"]*"', guard)), expected)
+            self.assertEqual(guard, 'iifname != { %s }' % guard[13:-2] if expected else '')
+            self.assertEqual(len(lines), 14)
+            for line in lines:
+                self.assertRegex(line, r'fw4 (dstnat|mangle_prerouting)( position 0)? ' + re.escape(guard) + ' ?(meta nfproto|ip6 nexthdr)')
+
+    def test_openclash_sends_no_secret_age_key(self):
+        changes = self.openclash_patch('0006')
+        removed, added = changes['root/usr/share/openclash/openclash_curl.sh']
+        self.assertEqual(len([line for line in removed if 'X-Age-Public-Key: ${SECRET_KEY}' in line]), 4)
+        self.assertFalse([line for line in added if 'SECRET_KEY' in line])
+        self.assertIn('    case "$AGE_PUBLIC_KEY" in age1*) ;; *) AGE_PUBLIC_KEY="" ;; esac', added)
+        (call,) = [line for line in changes['root/usr/share/openclash/openclash.sh'][1] if line.startswith('DOWNLOAD_FILE_CURL')]
+        self.assertNotIn('SECRET_KEY', call)
+        # the core by its own path: the link /etc/openclash/clash is made by the first start, which needs this download
+        asked = '\n'.join(changes['root/usr/share/openclash/openclash.sh'][1])
+        self.assertIn('age_core="/etc/openclash/core/clash_meta"', asked)
+        self.assertNotIn('"$CLASH"', asked)
 
     def test_every_patch_file_is_listed_by_its_recipe(self):
         # a file left behind is never applied, but it still counts in the recipe stamp
@@ -447,7 +560,7 @@ class Packaging(unittest.TestCase):
         self.dir = Path(self.td.name)
         self.recipe = be.load_recipe('passwall2')
         self.apks = []
-        for name in ('luci-app-passwall2-26.12.1-r2.apk', 'xray-core-26.11.9-r2.apk', 'unzip-6.0-r9.apk'):
+        for name in ('luci-app-passwall2-26.12.1-r3.apk', 'xray-core-26.11.9-r2.apk', 'unzip-6.0-r9.apk'):
             p = self.dir / name
             p.write_bytes(('payload of ' + name).encode() * 50)
             self.apks.append(p)
@@ -457,7 +570,7 @@ class Packaging(unittest.TestCase):
         m = be.build_manifest(self.recipe, self.apks)
         self.assertEqual(m['format'], 1)
         self.assertEqual((m['id'], m['group'], m['openwrt'], m['arch']), ('passwall2', 'proxy', '25.12.6', 'aarch64_generic'))
-        self.assertEqual(m['version'], '26.12.1-1')
+        self.assertEqual(m['version'], '26.12.1-2')
         self.assertEqual(m['platforms'], ['ums9620', 'ums9632'])
         self.assertEqual([p['file'] for p in m['packages']],
                          sorted('apk/' + p.name for p in self.apks))
@@ -496,20 +609,19 @@ class Packaging(unittest.TestCase):
         self.assertEqual(list((self.dir / 'out').glob('*.part')), [])
 
     def test_patches_are_recorded_and_shipped_where_every_reader_accepts_them(self):
-        (name,) = [n for p in self.recipe['sdk']['packages'] for n in p.get('patches', [])]
-        patch = be.RECIPES / 'passwall2' / 'patches' / name
+        names = [n for p in self.recipe['sdk']['packages'] for n in p.get('patches', [])]
+        content = {'LICENSES/patches/' + n: (be.RECIPES / 'passwall2' / 'patches' / n).read_bytes() for n in names}
         m = be.build_manifest(self.recipe, self.apks)
-        self.assertEqual(m['patches'], [{'package': 'luci-app-passwall2', 'source': 'openwrt-passwall2',
-                                         'file': 'LICENSES/patches/' + name,
-                                         'sha256': hashlib.sha256(patch.read_bytes()).hexdigest()}])
+        self.assertEqual(m['patches'], [{'package': 'luci-app-passwall2', 'source': 'openwrt-passwall2', 'file': file,
+                                         'sha256': hashlib.sha256(data).hexdigest()} for file, data in content.items()])
         members = be.patch_members(self.recipe)
-        self.assertEqual(members, {'LICENSES/patches/' + name: patch.read_bytes()})
+        self.assertEqual(members, content)
         out = self.dir / 'patched.fusion-ext.zip'
         be.write_package(out, m, self.apks, {**self.licenses, **members})
         ext = extlib.load_extension(out)  # format 1 readers: LICENSES/ members and unknown manifest fields are fine
-        self.assertIn('LICENSES/patches/' + name, ext.licenses)
+        self.assertLessEqual(set(content), set(ext.licenses))
         with zipfile.ZipFile(out) as z:
-            self.assertEqual(z.read('LICENSES/patches/' + name), patch.read_bytes())
+            self.assertEqual({file: z.read(file) for file in content}, content)
 
     def test_a_recipe_without_patches_records_none(self):
         recipe = be.load_recipe('homeproxy')
@@ -559,13 +671,13 @@ SIM_OK = """\
 (2/5) Installing lyaml (6.2.7-r2)
 (3/5) Installing geoview (0.2.9-r1)
 (4/5) Installing xray-core (26.11.9-r2)
-(5/5) Installing luci-app-passwall2 (26.12.1-r2)
+(5/5) Installing luci-app-passwall2 (26.12.1-r3)
 OK: 70.0 MiB in 260 packages
 """
 
 
 class DependencyCheck(unittest.TestCase):
-    built = {'geoview': '0.2.9-r1', 'luci-app-passwall2': '26.12.1-r2'}
+    built = {'geoview': '0.2.9-r1', 'luci-app-passwall2': '26.12.1-r3'}
 
     def test_parse(self):
         rows = be.parse_simulation(SIM_OK)

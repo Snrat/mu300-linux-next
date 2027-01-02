@@ -7,7 +7,7 @@
   "openwrt": "25.12.6",
   "arch": "aarch64_generic",
   "platforms": ["ums9620", "ums9632"],
-  "version": {"upstream": "1.27.0", "build": 1},
+  "version": {"upstream": "1.27.0", "build": 2},
   "world": [
     "luci-app-nikki",
     "luci-i18n-nikki-zh-cn",
@@ -22,10 +22,10 @@
      "license": "GPL-3.0-or-later", "license_file": "LICENSE",
      "note": "luci-app-nikki 1.27.0 and its translations, and nikki 2026.12.12; the mihomo recipes of the repository are not used here. The repository license is the GPL-3.0 text; the nikki package recipe declares GPL3.0+. patches/0001 moves luci-base in luci-app-nikki/Makefile from LUCI_DEPENDS to LUCI_EXTRA_DEPENDS, so the SDK does not compile luci-base while the package still depends on it; patches/0002 versions the translations with the app (PKG_PO_VERSION, as luci-app-passwall2 does) instead of the fetch time of the po files; patches/0003 keeps showing the stored name of subscriptions added before 1.27.0, whose pages would show the section id alone. All three are shipped in the package under LICENSES/patches/"},
     {"name": "mihomo", "url": "https://github.com/MetaCubeX/mihomo",
-     "commit": "af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0", "tag": "v1.19.35",
+     "commit": "d3dadabf36a8bc9b957f3b023e2b41d47cc17cd0", "tag": "v1.19.36",
      "license": "GPL-3.0-only", "license_file": "LICENSE",
-     "sha256": "c905e5b269be631c0b0335ea23e26693d168f01ffc6bedcd818f6e7fa86fcf94",
-     "note": "upstream release binary mihomo-linux-arm64-v1.19.35.gz (not rebuilt here), the same file and hash as the OpenClash extension's core; sha256 is that file"}
+     "sha256": "8ded8c0519e8c10cecdc0e41f1317e798c47947f7337c91a562600ab3ce60925",
+     "note": "upstream release binary mihomo-linux-arm64-v1.19.36.gz (not rebuilt here), the same file and hash as the OpenClash extension's core; sha256 is that file"}
   ],
   "sdk": {
     "feeds": ["luci"],
@@ -45,10 +45,10 @@
     "local_packages": ["nikki-core-mihomo"]
   },
   "downloads": [
-    {"name": "mihomo", "source": "mihomo", "version": "1.19.35",
-     "file": "mihomo-linux-arm64-v1.19.35.gz",
-     "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-linux-arm64-v1.19.35.gz",
-     "sha256": "c905e5b269be631c0b0335ea23e26693d168f01ffc6bedcd818f6e7fa86fcf94",
+    {"name": "mihomo", "source": "mihomo", "version": "1.19.36",
+     "file": "mihomo-linux-arm64-v1.19.36.gz",
+     "url": "https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-linux-arm64-v1.19.36.gz",
+     "sha256": "8ded8c0519e8c10cecdc0e41f1317e798c47947f7337c91a562600ab3ce60925",
      "installed_as": "/usr/bin/mihomo",
      "package": "nikki-core-mihomo"}
   ]

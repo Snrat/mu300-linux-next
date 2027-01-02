@@ -1,0 +1,47 @@
+luci-app-openclash: put back firewall rules that are gone
+
+fw4 empties its table on every reload, and OpenClash then adds its rules again. After ten times in five minutes it
+skips that, and nothing adds them later: the watchdog only looked at the order of rules that are still there. With
+fake-ip, sites stop loading; otherwise the traffic goes past the proxy. The watchdog, once a minute, now looks for the
+jump to OpenClash's own chain too, and puts the rules back.
+
+After vernesong/OpenClash 28f6f130f92e4461704d042b7d49db531a90a0da ("fix #5379 #5381", dev branch, 2026-11-04),
+for fw4 alone and without its changes to rules that v0.48.002 does not have. It asks for a "manual" reload, which the
+limit of ten does not hold up.
+
+Changed for MU300 Fusion (https://github.com/Snrat/mu300-linux-next), 2027-01-02. Same licence as
+luci-app-openclash (GPL-3.0-only).
+
+--- a/root/usr/share/openclash/openclash_watchdog.sh
++++ b/root/usr/share/openclash/openclash_watchdog.sh
+@@ -30,6 +30,16 @@ proxy_tun_route_missing()
+    return 1
+ }
+ 
++# fw4 empties its table on every reload. The reload that puts our rules back is skipped after ten in five minutes.
++proxy_rules_missing()
++{
++   [ -n "$FW4" ] || return 1
++   case "$en_mode" in
++      *-tun) ! nft list chain inet fw4 mangle_prerouting 2>/dev/null | grep -qE 'jump openclash_mangle( |$)' ;;
++      *) ! nft list chain inet fw4 dstnat 2>/dev/null | grep -qE 'jump openclash( |$)' ;;
++   esac
++}
++
+ ## Skip Proxies Address
+ skip_proxies_address()
+ {
+@@ -286,7 +296,12 @@ fi
+          man_op_line=$(nft -a list chain inet fw4 mangle_prerouting 2>/dev/null | grep -E "openclash|OpenClash" | grep -Ev "DNS|dns" | grep "# handle" | awk -F '# handle ' '{print $2}' | tail -1)
+       fi
+ 
+-      if ([ "$nat_last_line" != "$nat_op_line" ] && [ -n "$nat_op_line" ]) || ([ "$man_last_line" != "$man_op_line" ] && [ -n "$man_op_line" ]); then
++      if proxy_rules_missing; then
++         ## "manual" is not counted towards the ten
++         LOG_WATCHDOG "Setting Firewall For Missing Rules..."
++         /etc/init.d/openclash reload "manual"
++         let FIREWALL_RELOAD++
++      elif ([ "$nat_last_line" != "$nat_op_line" ] && [ -n "$nat_op_line" ]) || ([ "$man_last_line" != "$man_op_line" ] && [ -n "$man_op_line" ]); then
+          ## 转发顺序检查
+          LOG_WATCHDOG "Setting Firewall For Rules Order..."
+          /etc/init.d/openclash reload "firewall"

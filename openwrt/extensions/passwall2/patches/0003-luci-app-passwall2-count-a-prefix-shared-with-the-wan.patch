@@ -1,0 +1,41 @@
+luci-app-passwall2: count a prefix shared with the WAN to the LAN
+
+A mobile network gives one /64, and the LAN shares it: the clients have addresses in it, while the LAN device has
+the router's own as /128 and the prefix as a route (ndp-learn). 0002 takes the addresses alone, which leaves the
+clients out here. Take the routes of the LAN device without a gateway too, if they are as long as a LAN's prefix (/48 to
+/64): a tunnel in the lan zone can have 2000::/3, and what is in the set is not proxied. The route can come a moment after the
+interface event, so look a second time.
+
+Changed for MU300 Fusion (https://github.com/Snrat/mu300-linux-next), 2027-01-02. Same licence as
+luci-app-passwall2 (GPL-3.0-only).
+
+--- a/root/etc/hotplug.d/iface/98-passwall2
++++ b/root/etc/hotplug.d/iface/98-passwall2
+@@ -8,7 +8,14 @@
+ USE_TABLES=$(get_cache_var "USE_TABLES")
+ 
+ # LAN address and upstream PD updates can arrive on non-default interfaces.
+-[ -n "$USE_TABLES" ] && { "${APP_PATH}/${USE_TABLES}.sh" update_lan_sets >/dev/null 2>&1 & }
++# The route of a prefix shared with the WAN can follow the event (ndp-learn, 10 seconds at most), so look again.
++[ -n "$USE_TABLES" ] && {
++	(
++		"${APP_PATH}/${USE_TABLES}.sh" update_lan_sets
++		sleep 15
++		"${APP_PATH}/${USE_TABLES}.sh" update_lan_sets
++	) >/dev/null 2>&1 &
++}
+ 
+ [ -f "${LOCK_PATH}/${CONFIG}_ready.lock" ] || exit 0
+ [ -n "$DEVICE" ] || exit 0
+--- a/root/usr/share/passwall2/utils.sh
++++ b/root/usr/share/passwall2/utils.sh
+@@ -468,6 +468,9 @@ get_lan_cidrs() {
+ 	shift
+ 	for device in "$@"; do
+ 		ip -o "-$family" addr show dev "$device" 2>/dev/null
++		# A prefix shared with the WAN is on the LAN as a route; the router has no address of that size in it.
++		[ "$family" = "6" ] && ip -6 route show dev "$device" 2>/dev/null |
++			awk '$1 ~ /^[23][0-9a-f:]*::\/(4[89]|5[0-9]|6[0-4])$/ && !/ via / { print "-", "-", "-", $1 }'
+ 	done | awk 'NF >= 4 && !seen[$4]++ { print $4 }'
+ }
+ 
