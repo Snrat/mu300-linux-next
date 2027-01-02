@@ -262,6 +262,30 @@ void sc2355_scan_timeout(struct timer_list *t)
 	spin_unlock_bh(&priv->scan_lock);
 }
 
+/* MU300: a scan on the access point's own interface finds nothing and takes the data path of its clients down in
+ * the firmware: they stay associated, but nothing they send reaches the host until they associate again
+ * (dikeckaan/mu300-linux#616). The images scan from a P2P device instead (openwrt/patch-iwinfo-ap-scan.py); this is
+ * for everything else that asks for one, such as `iw dev wlan0 scan`. hostapd's own scans come before the access
+ * point starts, so they go on also when the table still holds clients of the last one.
+ */
+static bool sc2355_scan_cuts_clients_off(struct sprd_vif *vif)
+{
+	struct sprd_hif *hif = &vif->priv->hif;
+	int i;
+
+	if ((vif->mode != SPRD_MODE_AP && vif->mode != SPRD_MODE_P2P_GO) || !vif->ndev ||
+	    !vif->wdev.links[0].ap.beacon_interval)
+		return false;
+	for (i = 0; i < MAX_LUT_NUM; i++) {
+		const u8 *da = hif->peer_entry[i].tx.da;
+
+		if (READ_ONCE(hif->peer_entry[i].ctx_id) == vif->ctx_id && is_valid_ether_addr(da) &&
+		    !ether_addr_equal(da, vif->ndev->dev_addr))
+			return true;
+	}
+	return false;
+}
+
 int sc2355_scan(struct wiphy *wiphy, struct cfg80211_scan_request *request)
 {
 	struct sprd_priv *priv = wiphy_priv(wiphy);
@@ -292,6 +316,11 @@ int sc2355_scan(struct wiphy *wiphy, struct cfg80211_scan_request *request)
 	spin_unlock_bh(&priv->scan_lock);
 	if (ret)
 		return ret;
+	if (sc2355_scan_cuts_clients_off(vif)) {
+		if (net_ratelimit())
+			netdev_warn(vif->ndev, "no scan from the access point while it has clients\n");
+		return -EBUSY;
+	}
 	if (vif->mode == SPRD_MODE_STATION ||
 		vif->mode == SPRD_MODE_STATION_SECOND) {
 		sc2355_random_mac_addr(rand_addr);

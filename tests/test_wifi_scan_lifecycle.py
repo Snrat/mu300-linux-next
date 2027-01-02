@@ -34,6 +34,10 @@ typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32;
 #define SPRD_MODE_AP 2
 #define SPRD_MODE_STATION 3
 #define SPRD_MODE_STATION_SECOND 4
+#define SPRD_MODE_P2P_GO 5
+#define SPRD_MODE_P2P_DEVICE 6
+#define MAX_LUT_NUM 32
+#define READ_ONCE(x) (x)
 #define SPRD_ENABLE_SCAN_RANDOM_ADDR 1
 #define SPRD_DISABLE_SCAN_RANDOM_ADDR 0
 #define NL80211_SCAN_FLAG_RANDOM_ADDR 1
@@ -47,6 +51,9 @@ typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32;
 #define container_of(p,t,f) ((t *)((char *)(p)-offsetof(t,f)))
 #define netdev_info(...) ((void)0)
 #define netdev_err(...) ((void)0)
+static int refusals;
+#define netdev_warn(...) (++refusals)
+static int net_ratelimit(void) { return refusals < 2; }
 #define wiphy_err(...) ((void)0)
 #define pr_info(...) ((void)0)
 #define kmalloc(n,f) malloc(n)
@@ -61,10 +68,14 @@ struct cfg80211_ssid { u8 ssid[32]; unsigned int ssid_len; };
 struct ieee80211_channel { unsigned int hw_value; };
 struct cfg80211_scan_request;
 struct sprd_priv;
+struct net_device { u8 dev_addr[6]; };
+static bool is_valid_ether_addr(const u8 *a) { return !(a[0] & 1) && (a[0] | a[1] | a[2] | a[3] | a[4] | a[5]); }
+static bool ether_addr_equal(const u8 *a, const u8 *b) { return !memcmp(a, b, 6); }
+struct sprd_hif { int hw_type; struct { u8 ctx_id; struct { u8 da[6]; } tx; } peer_entry[MAX_LUT_NUM]; };
 struct sprd_vif {
     struct sprd_priv *priv;
-    struct { int unused; } wdev;
-    void *ndev; int mode;
+    struct { struct { struct { int beacon_interval; } ap; } links[1]; } wdev;
+    struct net_device *ndev; int mode; u8 ctx_id;
     struct list_head scan_head_ptr, survey_info_list;
 };
 struct sprd_api_version_t { u8 fw_version, drv_version; };
@@ -72,7 +83,7 @@ struct sprd_priv {
     struct cfg80211_scan_request *scan_request;
     struct sprd_vif *scan_vif;
     int scan_lock, scan_timer, rand_mac_flag;
-    struct { int hw_type; } hif;
+    struct sprd_hif hif;
     struct { struct sprd_api_version_t api_array[1]; } sync_api;
 };
 struct wiphy { struct sprd_priv *priv; };
@@ -153,6 +164,47 @@ int main(void) {
         assert(submissions==old_submits && random_calls==old_random && timers==old_timers);
         assert(!p.scan_lock);
     }
+    return 0;
+}
+'''
+
+# An access point that is up, with what the firmware's station table holds: itself, its group entry, clients.
+AP_SCAN_CASES = r'''
+static const u8 self[6]={2,0,0,0,0,1}, group[6]={0xff,0xff,0xff,0xff,0xff,0xff}, client[6]={2,0,0,0,0,9};
+static struct sprd_priv p;
+static struct net_device wlan0;
+static int scan(int mode, int beacons, bool netdev) {
+    struct sprd_vif v={.priv=&p,.mode=mode,.ctx_id=1,.ndev=netdev?&wlan0:NULL,.scan_head_ptr={1},.survey_info_list={1}};
+    struct wiphy w={.priv=&p};
+    struct ieee80211_channel channel={.hw_value=1},*channels[]={&channel};
+    struct cfg80211_scan_request r={.wdev=&v.wdev,.n_channels=1,.channels=channels};
+    v.wdev.links[0].ap.beacon_interval=beacons;
+    p.scan_request=NULL; p.scan_vif=NULL; p.scan_timer=0;
+    p.sync_api.api_array[0]=(struct sprd_api_version_t){2,2};
+    submissions=random_calls=timers=0;
+    int ret=sc2355_scan(&w,&r);
+    assert(!completions && !p.scan_lock);
+    if (ret) /* refused before anything was touched: cfg80211 takes its request back */
+        assert(ret==-EBUSY && !submissions && !random_calls && !timers && !p.scan_request && v.survey_info_list.empty);
+    else
+        assert(submissions==1 && p.scan_request==&r);
+    return ret;
+}
+static void entry(int i, int ctx, const u8 *da) { p.hif.peer_entry[i].ctx_id=ctx; memcpy(p.hif.peer_entry[i].tx.da,da,6); }
+int main(void) {
+    memcpy(wlan0.dev_addr,self,6);
+    for (int i=0;i<MAX_LUT_NUM;++i) p.hif.peer_entry[i].ctx_id=0xff;
+    entry(0,1,self); entry(1,1,group); entry(5,2,client);             /* the client of another interface */
+    assert(!scan(SPRD_MODE_AP,100,true) && !scan(SPRD_MODE_P2P_GO,100,true));
+    entry(MAX_LUT_NUM-1,1,client);
+    for (int i=0;i<5;++i) assert(scan(SPRD_MODE_AP,100,true)==-EBUSY && scan(SPRD_MODE_P2P_GO,100,true)==-EBUSY);
+    assert(refusals==2);                                              /* said, but not every time */
+    /* hostapd scans before the access point starts; a chip that was reset leaves its clients in the table */
+    assert(!scan(SPRD_MODE_AP,0,true));
+    /* the images' own way, and a station's */
+    assert(!scan(SPRD_MODE_P2P_DEVICE,0,false) && !scan(SPRD_MODE_STATION,0,true) && !scan(SPRD_MODE_STATION_SECOND,0,true));
+    entry(MAX_LUT_NUM-1,0xff,(const u8[6]){0});                       /* it left */
+    assert(!scan(SPRD_MODE_AP,100,true));
     return 0;
 }
 '''
@@ -324,7 +376,7 @@ class ScanLifecycle(unittest.TestCase):
             resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         with tempfile.TemporaryDirectory() as d:
             for name, source in [('fixed',callback), ('old',old)]:
-                code = HEAD + function(fixed,'sc2355_cancel_scan') + '\n' + source + CASES
+                code = HEAD + '\n'.join(function(fixed,n) for n in ('sc2355_cancel_scan','sc2355_scan_cuts_clients_off')) + '\n' + source + CASES
                 c = Path(d)/(name+'.c'); c.write_text(code)
                 exe = Path(d)/name
                 subprocess.run(['cc','-std=gnu11','-Wall','-Wextra','-Werror',
@@ -334,6 +386,27 @@ class ScanLifecycle(unittest.TestCase):
                     self.assertEqual(run.returncode,0,run.stderr.decode())
                 else:
                     self.assertNotEqual(run.returncode,0,'Old failure path must reproduce duplicate ownership')
+
+    def test_no_scan_from_an_access_point_that_has_clients(self):
+        """It finds nothing, and the clients stay associated without data until they join again."""
+        text = (WLAN / 'sc2355/scan.c').read_text(encoding='utf-8')
+        guard, scan, cancel = (function(text, n) for n in ('sc2355_scan_cuts_clients_off', 'sc2355_scan', 'sc2355_cancel_scan'))
+        broken = {'fixed': (None, ''), 'unguarded': ('if (sc2355_scan_cuts_clients_off(vif)) {', 'if (0 && sc2355_scan_cuts_clients_off(vif)) {'),
+                  'before-the-start': (' ||\n\t    !vif->wdev.links[0].ap.beacon_interval)', ')'),
+                  'itself': (' &&\n\t\t    !ether_addr_equal(da, vif->ndev->dev_addr))', ')'),
+                  'another-interface': ('READ_ONCE(hif->peer_entry[i].ctx_id) == vif->ctx_id && ', ''),
+                  'group-owner': (' && vif->mode != SPRD_MODE_P2P_GO)', ')')}
+        with tempfile.TemporaryDirectory() as d:
+            for name, (old, new) in broken.items():
+                source = '\n'.join((cancel, guard, scan))
+                if old:
+                    self.assertEqual(source.count(old), 1, name)
+                    source = source.replace(old, new)
+                c, exe = Path(d) / (name + '.c'), Path(d) / name
+                c.write_text(HEAD + source + AP_SCAN_CASES, encoding='utf-8')
+                subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unused-function',
+                                '-Wno-pointer-sign', str(c), '-o', str(exe)], check=True)
+                self.assertEqual(subprocess.run([str(exe)], capture_output=True).returncode == 0, not old, name)
 
     def test_scan_metadata_is_initialized_for_all_completion_paths(self):
         for path in (WLAN/'sc2355/scan.c',WLAN/'common/report.c'):
