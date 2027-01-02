@@ -161,6 +161,10 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | `d895439f1` Pro“关机失败”测试放宽到 15 秒 | kanoqwq/u30pro_openwrt `e52bb0a62` | @kanoqwq（提交内 Co-authored-by） |
 | `b2e4eb287` Pro 构建依赖补上 Pillow | kanoqwq/u30pro_openwrt `645ccb632` | @kanoqwq（提交内 Co-authored-by） |
 | `f1e7745f5` 安装器：ADB 能用就继续的测试用例 | kanoqwq/openwrt-tools `e59c3f3bc`，移植成 Go；等 USB 切换后才算就绪是本仓库的 | @kanoqwq（提交内 Co-authored-by） |
+| `6b050f357` Wi-Fi 热点有客户端时不从热点接口扫描 | dikeckaan/mu300-linux#630；“热点已经启动”的条件是本仓库加的 | @Sheldontao（提交内 Co-authored-by） |
+| `9693cc3c3` 聚合被拒和超时丢帧不再写满内核日志 | 问题来自 dikeckaan/mu300-linux#629，代码是本仓库的 | @Sheldontao（报告） |
+| `a76c58d21` 无线客户端的 64 位十六进制密钥 | OpenWrt `c1ce215cb`（openwrt-25.12） | @nbd168（提交内 Co-authored-by） |
+| `e271b121e` Pro 构建输入断点续传和镜像站 | kanoqwq/u30pro_openwrt `0eac5fe20`、`4f3f8b8a0` | @kanoqwq（提交内 Co-authored-by） |
 
 `5f9a199a`（WiFi 驱动不打印密码）取自上游 `9dbe5893`、`5a21c666`，这两个提交本来就是 Snrat 的。
 
@@ -178,6 +182,7 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | [@yukko233](https://github.com/yukko233) | 报告 dikeckaan/mu300-linux#581（中国移动 5G 的 TLS 1.3 `bad_record_mac`）并实测 #577 的补尾规则；`2ec5ad9a` 以 Co-authored-by 署名 |
 | [@softsoftsoftsoft](https://github.com/softsoftsoftsoft) | 报告 dikeckaan/mu300-linux#595（采集锁的 pid 为空时面板一直显示“忙”），附复现和“空 pid 只在锁目录几秒内算获取窗口”的修法；修复按这个思路改写，用在 mu300-modemd 和 cell 的采集锁与通道池上，以 Co-authored-by 署名 |
 | [@kzaoaai](https://github.com/kzaoaai) | 在 dikeckaan/mu300-linux#608 报告 `wifi-client` 的四个问题，附 U30 Air 实测和自己的修法；其中“扫描停住”和“断线事件丢失”两个本仓库也有，`68c0a7d00` 用别的办法修复，以 Co-authored-by 署名 |
+| [@nbd168](https://github.com/nbd168) | OpenWrt wifi-scripts 的修正 `c1ce215cb`，`a76c58d21` 以 Co-authored-by 署名 |
 | Eliott PXL（没有 GitHub 账号） | DeeJayMX/mu300-linux `330b4f9d` 的作者：LTE 时间提前量，经 dikeckaan/mu300-linux#547 移植，`dc1fcd0e` 以 Co-authored-by 署名 |
 | [@Xiaol1n173](https://github.com/Xiaol1n173) | 问题报告，提交 `0c63d0a4` 中致谢 |
 | [@eamonxg](https://github.com/eamonxg) | OpenWrt 面板相关工作，提交 `d2aea7dc` 中致谢 |
