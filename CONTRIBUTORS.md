@@ -165,6 +165,9 @@ GitHub 的 Contributors 侧栏只统计默认分支上的提交作者，而且�
 | `9693cc3c3` 聚合被拒和超时丢帧不再写满内核日志 | 问题来自 dikeckaan/mu300-linux#629，代码是本仓库的 | @Sheldontao（报告） |
 | `a76c58d21` 无线客户端的 64 位十六进制密钥 | OpenWrt `c1ce215cb`（openwrt-25.12） | @nbd168（提交内 Co-authored-by） |
 | `e271b121e` Pro 构建输入断点续传和镜像站 | kanoqwq/u30pro_openwrt `0eac5fe20`、`4f3f8b8a0` | @kanoqwq（提交内 Co-authored-by） |
+| `9ecfb553b` Pro 构建依赖补上 python3-lz4 | kanoqwq/u30pro_openwrt `790b4ec85` | @kanoqwq（提交内 Co-authored-by） |
+| `7f2cd0ca1` PassWall2 扩展的三处修正（LAN 网段、更新时关闭、日志不写订阅链接） | Openwrt-Passwall/openwrt-passwall2 `6c11926`、`5485629`、`23ee45b`，原样采用 | @lwbwrt、@Graveyard9988（提交内 Co-authored-by） |
+| `7f2cd0ca1` OpenClash 扩展的三处修正（规则丢失后补回、WAN 流量、AGE 私钥） | vernesong/OpenClash `28f6f130`、`a4b70735`（#5359）、`4d433ed1`，均为改写 | @vernesong、@pickrui（提交内 Co-authored-by） |
 
 `5f9a199a`（WiFi 驱动不打印密码）取自上游 `9dbe5893`、`5a21c666`，这两个提交本来就是 Snrat 的。
 
