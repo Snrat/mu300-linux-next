@@ -284,7 +284,7 @@ static int tx_handle_timeout(struct tx_mgmt *tx_mgmt,
 		/* MU300: one line for the lot. Two per frame, for every client whose frames wait behind one that sleeps,
 		 * pushed everything else out of the kernel log (dikeckaan/mu300-linux#629).
 		 */
-		pr_err_ratelimited("tx timeout drop num:%d, l_num:%d, mode:%d, TID=%s, lut=%d, dropped so far:%u\n",
+		pr_err_ratelimited("tx timeout drop num:%d, l_num:%d, mode:%d, TID=%s, lut=%d, dropped so far:%lu\n",
 				   del_list_num, l_num, mode,
 				   ac_index == SPRD_AC_VO ? "VO" : ac_index == SPRD_AC_VI ? "VI" :
 				   ac_index == SPRD_AC_BE ? "BE" : "BK", lut,

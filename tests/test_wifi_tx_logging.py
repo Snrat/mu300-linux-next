@@ -282,7 +282,7 @@ struct qos_tx_t { atomic_t mode_list_num; };
 struct sprd_priv { int unused; };
 struct sprd_hif { struct sprd_priv *priv; };
 struct tx_mgmt { struct sprd_hif *hif; struct { struct list_head to_send_list; } xmit_msg_list; struct qos_tx_t *tx_list[4];
-    unsigned int drop_data1_cnt,drop_data2_cnt; };
+    unsigned long drop_data1_cnt,drop_data2_cnt; };
 #define list_first_entry(head,type,member) ((type *)((head)->next))
 #define list_for_each_entry_safe(pos,n,head,member) for (pos=(void *)(head)->next,n=(void *)pos->list.next; &pos->list!=(head); pos=n,n=(void *)n->list.next)
 static int list_empty(struct list_head *l) { return l->next==l; }
